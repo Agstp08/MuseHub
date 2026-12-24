@@ -7,11 +7,17 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    terisolasi AndroidX `MULTI_PROFILE`. Back/Forward/Reload, upload file
    (video/gambar/dokumen), download ke folder Download HP.
 2. **Tab Grup Otomatis** — Rumi, Boone, dan Muse saling balas otomatis lewat
-   API resmi pilihan pengguna (OpenAI-compatible atau Gemini REST).
-   Mode Estafet, Review Flow, dan Paralel; batas 1–3 putaran; tombol Stop;
-   indikator agen mengetik; salin hasil final lalu pindah ke tab akun Muse.
+   API resmi pilihan pengguna (OpenAI-compatible atau Gemini REST), dengan
+   tampilan chat terang ala Apple iMessage: gelembung biru/abu, reaksi emoji
+   (ketuk gelembung), balas kutip, indikator "sedang mengetik", dan centang
+   terkirim/dibaca. Pola grup aman dari repo multi-agent sebelumnya — review
+   berurutan, relay berbatas giliran, commander membagi tugas dengan pemilik
+   dan urutan jelas, panel status agen — tanpa cookie, tanpa proxy, dan
+   tanpa akun tambahan. Mode Estafet relay, Review berurutan, Paralel, dan
+   Commander; batas 1–3 putaran; tombol Stop; salin hasil final lalu pindah
+   ke tab akun Muse.
 3. **Riwayat & Backup Lokal** — SQLite lokal untuk akun, system prompt, dan
-   riwayat. Ekspor/impor JSON tanpa cookie dan tanpa API key. Tema gelap ringan.
+   riwayat. Ekspor/impor JSON tanpa cookie dan tanpa API key. Tampilan terang ala Apple iMessage.
 
 ## Keamanan
 

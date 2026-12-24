@@ -8,6 +8,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -52,11 +54,23 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    private val bg = Color.parseColor("#121212")
-    private val surface = Color.parseColor("#1E1E1E")
-    private val accent = Color.parseColor("#2E7D5B")
-    private val textMain = Color.parseColor("#EEEEEE")
-    private val textDim = Color.parseColor("#AAAAAA")
+    // Tampilan terang ala Apple iMessage: latar grouped, putih, biru iMessage.
+    private val bg = Color.parseColor("#F2F2F7")
+    private val surface = Color.WHITE
+    private val accent = Color.parseColor("#007AFF")
+    private val bubbleOther = Color.parseColor("#E9E9EB")
+    private val textMain = Color.parseColor("#000000")
+    private val textDim = Color.parseColor("#8E8E93")
+    private val separator = Color.parseColor("#D1D1D6")
+
+    private fun rounded(color: Int, radius: Float = 36f, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(color)
+            if (stroke != null) setStroke(2, stroke)
+        }
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private lateinit var db: Db
     private val handler = Handler(Looper.getMainLooper())
@@ -79,7 +93,22 @@ class MainActivity : Activity() {
     private lateinit var targetSpinner: Spinner
     private lateinit var promptInput: EditText
     private lateinit var statusText: TextView
-    private lateinit var outputText: TextView
+    private lateinit var chatBox: LinearLayout
+    private lateinit var quoteBar: TextView
+    private lateinit var planText: TextView
+    private val agentStatusViews = mutableMapOf<String, TextView>()
+    private val typingViews = mutableMapOf<String, View>()
+    private var msgSeq = 0
+    private var pendingQuote: ChatMsg? = null
+    private var lastAgentMsg: ChatMsg? = null
+    private var userMetaView: TextView? = null
+
+    private data class ChatMsg(
+        val id: Int, val sender: String, val text: String,
+        val quoteSender: String?, val quoteText: String?,
+        val own: Boolean, val time: String,
+        val reactions: MutableSet<String> = mutableSetOf()
+    )
     private lateinit var runButton: Button
     private lateinit var stopButton: Button
     private var runningApi: Api? = null
@@ -92,6 +121,7 @@ class MainActivity : Activity() {
     private lateinit var pageAccounts: LinearLayout
     private lateinit var pageGroup: ScrollView
     private lateinit var pageHistory: ScrollView
+    private val navButtons = mutableListOf<Pair<Button, View>>()
 
     private val prefs by lazy {
         val masterKey = MasterKey.Builder(this)
@@ -111,11 +141,18 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
         }
-        root.addView(TextView(this).apply {
-            text = "MuseHub"
-            textSize = 20f
-            setTextColor(textMain)
-            setPadding(32, 24, 32, 8)
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setPadding(dp(20), dp(14), dp(20), dp(10))
+            addView(TextView(this@MainActivity).apply {
+                text = "MuseHub"; textSize = 30f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(textMain)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Multi-akun Muse  •  Grup aman"
+                textSize = 13f; setTextColor(textDim)
+            })
         })
 
         pageAccounts = buildAccountsPage()
@@ -134,18 +171,19 @@ class MainActivity : Activity() {
 
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(surface)
+            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setPadding(dp(8), dp(4), dp(8), dp(8))
         }
         fun navButton(label: String, page: View): Button = Button(this).apply {
-            text = label
-            setTextColor(textMain)
-            setBackgroundColor(surface)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            text = label; textSize = 13f; isAllCaps = false
+            setTextColor(textDim); background = rounded(Color.TRANSPARENT, 28f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
             setOnClickListener { showPage(page) }
+            navButtons += this to page
         }
-        nav.addView(navButton("Akun Muse", pageAccounts))
-        nav.addView(navButton("Grup Otomatis", pageGroup))
-        nav.addView(navButton("Riwayat", pageHistory))
+        nav.addView(navButton("💬  Akun", pageAccounts))
+        nav.addView(navButton("👥  Grup", pageGroup))
+        nav.addView(navButton("🕘  Riwayat", pageHistory))
         root.addView(nav)
 
         setContentView(root)
@@ -155,6 +193,10 @@ class MainActivity : Activity() {
     }
 
     private fun showPage(page: View) {
+        navButtons.forEach { (btn, p) ->
+            btn.setTextColor(if (p === page) accent else textDim)
+            btn.typeface = if (p === page) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        }
         pageAccounts.visibility = if (page === pageAccounts) View.VISIBLE else View.GONE
         pageGroup.visibility = if (page === pageGroup) View.VISIBLE else View.GONE
         pageHistory.visibility = if (page === pageHistory) View.VISIBLE else View.GONE
@@ -163,10 +205,9 @@ class MainActivity : Activity() {
     }
 
     private fun label(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(textDim)
-        textSize = 13f
-        setPadding(0, 20, 0, 4)
+        this.text = text.uppercase(Locale("id", "ID"))
+        setTextColor(textDim); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(4), dp(18), 0, dp(6))
     }
 
     private fun input(hint: String, value: String = "", password: Boolean = false): EditText =
@@ -175,15 +216,29 @@ class MainActivity : Activity() {
             setText(value)
             setTextColor(textMain)
             setHintTextColor(textDim)
-            setBackgroundColor(surface)
-            setPadding(24, 20, 24, 20)
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            textSize = 16f
             if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
 
     private fun actionButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
-        this.text = text
-        setTextColor(Color.WHITE)
-        setBackgroundColor(accent)
+        this.text = text; isAllCaps = false; textSize = 16f
+        setTextColor(Color.WHITE); background = rounded(accent, 999f)
+        minHeight = dp(52)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun secondaryButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text; isAllCaps = false; textSize = 15f
+        setTextColor(accent); background = rounded(surface, 999f, separator)
+        minHeight = dp(48)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) }
         setOnClickListener { onClick() }
     }
 
@@ -196,14 +251,14 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
-        accountBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        accountBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(8), dp(10), dp(8)) }
         page.addView(HorizontalScrollView(this).apply {
-            setBackgroundColor(surface)
+            setBackgroundColor(Color.argb(242,255,255,255))
             addView(accountBar)
         })
 
         warnText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFB74D"))
+            setTextColor(Color.parseColor("#B25000"))
             textSize = 13f
             setPadding(24, 12, 24, 12)
             visibility = View.GONE
@@ -218,13 +273,13 @@ class MainActivity : Activity() {
 
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(surface)
+            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setPadding(dp(8), dp(2), dp(8), dp(6))
         }
         fun tool(label: String, fn: (WebView) -> Unit) = Button(this).apply {
-            text = label
-            setTextColor(textMain)
-            setBackgroundColor(surface)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            text = label; isAllCaps = false; textSize = 15f
+            setTextColor(accent); background = rounded(Color.TRANSPARENT, 28f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
             setOnClickListener { webViews[currentAccountId]?.let(fn) }
         }
         tools.addView(tool("◀ Back") { if (it.canGoBack()) it.goBack() })
@@ -245,17 +300,23 @@ class MainActivity : Activity() {
         accountBar.removeAllViews()
         db.accounts().forEach { account ->
             accountBar.addView(Button(this).apply {
-                text = account.name
+                text = "●  " + account.name; isAllCaps = false; textSize = 15f
+                typeface = if (account.id == currentAccountId) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setTextColor(if (account.id == currentAccountId) Color.WHITE else textMain)
-                setBackgroundColor(if (account.id == currentAccountId) accent else surface)
+                background = rounded(if (account.id == currentAccountId) accent else bubbleOther, 999f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)
+                ).apply { rightMargin = dp(8) }
                 setOnClickListener { switchAccount(account) }
                 setOnLongClickListener { accountMenu(account); true }
             })
         }
         accountBar.addView(Button(this).apply {
-            text = "+ Akun"
-            setTextColor(textMain)
-            setBackgroundColor(surface)
+            text = "+ Akun"; isAllCaps = false; textSize = 15f
+            setTextColor(accent); background = rounded(surface, 999f, separator)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)
+            )
             setOnClickListener { accountNameDialog(null) }
         })
     }
@@ -427,42 +488,93 @@ class MainActivity : Activity() {
 
     // ================= Tab Grup Otomatis =================
 
-    private fun buildGroupPage(): ScrollView {
+private fun buildGroupPage(): ScrollView {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 8, 32, 32)
+            setPadding(dp(16), dp(12), dp(16), dp(32))
         }
-        col.addView(label("Penyedia API (resmi, key milik sendiri)"))
-        providerSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("OpenAI-compatible", "Gemini REST")
-            )
-            setSelection(if (prefs.getString("provider", "openai") == "gemini") 1 else 0)
-        }
-        col.addView(providerSpinner)
-        col.addView(label("Base URL (kosongkan = bawaan penyedia)"))
-        baseUrlInput = input("https://api.openai.com/v1", prefs.getString("baseUrl", "") ?: "")
-        col.addView(baseUrlInput)
-        col.addView(label("Model"))
-        modelInput = input("gpt-4o-mini / gemini-2.0-flash", prefs.getString("model", "") ?: "")
-        col.addView(modelInput)
-        col.addView(label("API key (tersimpan terenkripsi di HP ini)"))
-        apiKeyInput = input("Isi API key sendiri", prefs.getString("apiKey", "") ?: "", password = true)
-        col.addView(apiKeyInput)
-        col.addView(actionButton("Simpan Pengaturan API") { saveApiSettings(); toast("Pengaturan tersimpan terenkripsi") })
 
-        col.addView(label("Persona agen (ketuk untuk edit system prompt)"))
-        db.personas().keys.forEach { name ->
-            col.addView(actionButton("Edit prompt $name") { personaDialog(name) })
+        // Panel status agen + commander (pola aman dari repo multi-agent:
+        // review berurutan, relay berbatas giliran, pemilik + tenggat jelas).
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 44f, separator)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
+        panel.addView(TextView(this).apply {
+            text = "Grup Otomatis"; textSize = 21f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textMain)
+        })
+        panel.addView(TextView(this).apply {
+            text = "Relay berurutan • review • commander membagi tugas. " +
+                "Tanpa cookie, tanpa proxy, tanpa akun tambahan."
+            textSize = 13f; setTextColor(textDim); setPadding(0, dp(4), 0, dp(10))
+        })
+        val roles = linkedMapOf(
+            "Rumi" to "Riset & hook", "Boone" to "Naskah & visual", "Muse" to "Commander & QC"
+        )
+        roles.forEach { (name, role) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            row.addView(TextView(this).apply {
+                text = "●"; textSize = 13f; setTextColor(Color.parseColor("#34C759"))
+            })
+            row.addView(TextView(this).apply {
+                text = "  $name"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(agentColor(name))
+                layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            row.addView(TextView(this).apply {
+                text = role; textSize = 13f; setTextColor(textDim)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val st = TextView(this).apply {
+                text = "Siap"; textSize = 13f; setTextColor(textDim)
+            }
+            agentStatusViews[name] = st
+            row.addView(st)
+            panel.addView(row)
+        }
+        planText = TextView(this).apply {
+            text = "Rencana commander: 1) Rumi riset → 2) Boone produksi → " +
+                "3) Muse review final. Batas 1–3 putaran, Stop kapan saja."
+            textSize = 13f; setTextColor(textDim)
+            background = rounded(bg, 28f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        panel.addView(planText)
+        col.addView(panel)
+
+        // Area chat gelembung ala iMessage
+        chatBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        col.addView(chatBox)
+        col.addView(TextView(this).apply {
+            text = "Ketuk gelembung untuk reaksi ❤️ 👍 😂 • balas kutip • salin"
+            textSize = 12f; setTextColor(textDim); gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(6))
+        })
 
         col.addView(label("Mode diskusi"))
         modeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Estafet (Rumi → Boone → Muse)", "Review Flow (draf → kritik → revisi)", "Paralel (semua bersamaan)")
+                listOf(
+                    "Estafet relay (Rumi → Boone → Muse)",
+                    "Review berurutan (draf → kritik → revisi)",
+                    "Paralel (semua bersamaan)",
+                    "Commander (bagi tugas → relay → review final)"
+                )
             )
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         col.addView(modeSpinner)
         col.addView(label("Batas putaran (keamanan biaya)"))
@@ -471,26 +583,46 @@ class MainActivity : Activity() {
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("1 putaran", "2 putaran", "3 putaran")
             )
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         col.addView(roundsSpinner)
 
+        quoteBar = TextView(this).apply {
+            visibility = View.GONE
+            textSize = 13f; setTextColor(accent)
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                pendingQuote = null; visibility = View.GONE
+            }
+        }
+        col.addView(quoteBar)
+
         col.addView(label("Pertanyaan / topik untuk grup"))
-        promptInput = input("Contoh: topik sejarah Pinisi untuk Shorts").apply {
-            minLines = 3
-            gravity = Gravity.TOP
+        promptInput = input("Topik untuk grup…").apply {
+            minLines = 2; gravity = Gravity.TOP
+            background = rounded(surface, 44f, separator)
         }
         col.addView(promptInput)
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        runButton = actionButton("▶ Jalankan Grup") { runGroup() }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        runButton = actionButton("↑  Kirim ke Grup") { runGroup() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 2f).apply { rightMargin = dp(8) }
         }
         stopButton = Button(this).apply {
-            text = "■ Stop"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#8E2F2F"))
-            isEnabled = false
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            text = "■ Stop"; isAllCaps = false; textSize = 15f
+            setTextColor(Color.WHITE); background = rounded(Color.parseColor("#FF3B30"), 999f)
+            isEnabled = false; alpha = 0.4f
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
             setOnClickListener {
                 stopRequested = true
                 runningApi?.cancel()
@@ -502,20 +634,16 @@ class MainActivity : Activity() {
         col.addView(row)
 
         statusText = TextView(this).apply {
-            setTextColor(textDim)
-            setPadding(0, 16, 0, 8)
+            setTextColor(textDim); textSize = 13f; gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
         }
         col.addView(statusText)
-        outputText = TextView(this).apply {
-            setTextColor(textMain)
-            setBackgroundColor(surface)
-            setPadding(24, 24, 24, 24)
-            text = "Hasil diskusi grup muncul di sini."
-        }
-        col.addView(outputText)
 
         col.addView(label("Kirim hasil final ke tab akun Muse"))
-        targetSpinner = Spinner(this)
+        targetSpinner = Spinner(this).apply {
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
         col.addView(targetSpinner)
         col.addView(actionButton("📋 Salin Hasil & Pindah ke Tab Muse") {
             if (finalResult.isBlank()) {
@@ -533,12 +661,211 @@ class MainActivity : Activity() {
             }
         })
 
+        col.addView(label("Penyedia API (resmi, key milik sendiri)"))
+        providerSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("OpenAI-compatible", "Gemini REST")
+            )
+            setSelection(if (prefs.getString("provider", "openai") == "gemini") 1 else 0)
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        col.addView(providerSpinner)
+        col.addView(label("Base URL (kosongkan = bawaan penyedia)"))
+        baseUrlInput = input("https://api.openai.com/v1", prefs.getString("baseUrl", "") ?: "")
+        col.addView(baseUrlInput)
+        col.addView(label("Model"))
+        modelInput = input("gpt-4o-mini / gemini-2.0-flash", prefs.getString("model", "") ?: "")
+        col.addView(modelInput)
+        col.addView(label("API key (tersimpan terenkripsi di HP ini)"))
+        apiKeyInput = input("Isi API key sendiri", prefs.getString("apiKey", "") ?: "", password = true)
+        col.addView(apiKeyInput)
+        col.addView(secondaryButton("Simpan Pengaturan API") {
+            saveApiSettings(); toast("Pengaturan tersimpan terenkripsi")
+        })
+
+        col.addView(label("Persona agen (ketuk untuk edit system prompt)"))
+        db.personas().keys.forEach { name ->
+            col.addView(secondaryButton("Edit prompt $name") { personaDialog(name) })
+        }
+
         return ScrollView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(bg)
             addView(col)
         }
+    }
+
+    private fun agentColor(name: String): Int = when (name) {
+        "Rumi" -> Color.parseColor("#248A3D")
+        "Boone" -> Color.parseColor("#C93400")
+        "Muse" -> Color.parseColor("#8944AB")
+        else -> accent
+    }
+
+    private fun nowTime(): String =
+        SimpleDateFormat("HH:mm", Locale("id", "ID")).format(Date())
+
+    private fun setAgentStatus(name: String, status: String) = handler.post {
+        agentStatusViews[name]?.apply {
+            text = status
+            setTextColor(
+                when {
+                    status.contains("mengetik") -> accent
+                    status.contains("Selesai") -> Color.parseColor("#248A3D")
+                    status.contains("Gagal") -> Color.parseColor("#FF3B30")
+                    else -> textDim
+                }
+            )
+        }
+    }
+
+    private fun scrollChat() {
+        handler.postDelayed({
+            pageGroup.smoothScrollTo(0, maxOf(0, chatBox.bottom - dp(240)))
+        }, 90)
+    }
+
+    private fun showTyping(name: String) = handler.post {
+        hideTypingNow(name)
+        val label = TextView(this).apply {
+            text = "$name sedang mengetik ●○○"; textSize = 14f; setTextColor(textDim)
+            background = rounded(bubbleOther, 44f)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+        }
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8); rightMargin = dp(90) }
+            addView(label)
+        }
+        typingViews[name] = outer
+        chatBox.addView(outer)
+        scrollChat()
+        var step = 0
+        val frames = listOf("●○○", "●●○", "●●●", "○●●")
+        lateinit var tick: Runnable
+        tick = Runnable {
+            if (typingViews[name] === outer) {
+                step = (step + 1) % frames.size
+                label.text = "$name sedang mengetik ${frames[step]}"
+                handler.postDelayed(tick, 450)
+            }
+        }
+        handler.postDelayed(tick, 450)
+    }
+
+    private fun hideTypingNow(name: String) {
+        typingViews.remove(name)?.let { chatBox.removeView(it) }
+    }
+    private fun hideTyping(name: String) = handler.post { hideTypingNow(name) }
+
+    /** Gelembung iMessage: sendiri kanan biru, agen kiri abu; kutip + reaksi + centang. */
+    private fun addBubble(
+        sender: String, text: String, own: Boolean,
+        quote: ChatMsg? = null
+    ): ChatMsg {
+        val msg = ChatMsg(
+            ++msgSeq, sender, text, quote?.sender, quote?.text, own, nowTime()
+        )
+        handler.post {
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(if (own) accent else bubbleOther, 48f)
+                setPadding(dp(16), dp(11), dp(16), dp(11))
+            }
+            if (!own) bubble.addView(TextView(this).apply {
+                this.text = sender; textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(agentColor(sender)); setPadding(0, 0, 0, dp(3))
+            })
+            if (quote != null) bubble.addView(TextView(this).apply {
+                this.text = "↩ ${quote.sender}: ${quote.text.take(140)}"
+                textSize = 13f
+                setTextColor(if (own) Color.argb(220, 255, 255, 255) else textDim)
+                background = rounded(
+                    if (own) Color.argb(70, 255, 255, 255) else surface, 24f
+                )
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(7) }
+            })
+            bubble.addView(TextView(this).apply {
+                this.text = text; textSize = 16f
+                setTextColor(if (own) Color.WHITE else textMain)
+                setTextIsSelectable(true)
+            })
+            val reactionChip = TextView(this).apply {
+                visibility = View.GONE; textSize = 14f
+                background = rounded(surface, 999f, separator)
+                setPadding(dp(9), dp(3), dp(9), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+            val meta = TextView(this).apply {
+                this.text = if (own) "✓ Terkirim • ${msg.time}" else msg.time
+                textSize = 11f; setTextColor(textDim)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(3) }
+            }
+            if (own) userMetaView = meta
+            val outer = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (own) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(8)
+                    if (own) leftMargin = dp(64) else rightMargin = dp(64)
+                }
+                addView(bubble); addView(reactionChip); addView(meta)
+            }
+            val menu = { bubbleMenu(msg, reactionChip) }
+            bubble.setOnClickListener { menu() }
+            bubble.setOnLongClickListener { menu(); true }
+            chatBox.addView(outer)
+            scrollChat()
+        }
+        return msg
+    }
+
+    private fun bubbleMenu(msg: ChatMsg, reactionChip: TextView) {
+        val reactions = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
+        val items = (reactions + listOf("↩ Balas kutip", "📋 Salin")).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("${msg.sender} • ${msg.time}")
+            .setItems(items) { _, which ->
+                when {
+                    which < reactions.size -> {
+                        val r = reactions[which]
+                        if (!msg.reactions.add(r)) msg.reactions.remove(r)
+                        reactionChip.text = msg.reactions.joinToString(" ")
+                        reactionChip.visibility =
+                            if (msg.reactions.isEmpty()) View.GONE else View.VISIBLE
+                    }
+                    which == reactions.size -> {
+                        pendingQuote = msg
+                        quoteBar.text = "↩ Membalas ${msg.sender}: ${msg.text.take(90)}" +
+                            "   (ketuk untuk batal)"
+                        quoteBar.visibility = View.VISIBLE
+                        promptInput.requestFocus()
+                        toast("Kutipan dipasang — kirim topik berikutnya")
+                    }
+                    else -> {
+                        val clipboard =
+                            getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("MuseHub", msg.text))
+                        toast("Pesan tersalin")
+                    }
+                }
+            }
+            .show()
     }
 
     private fun refreshTargetSpinner() {
@@ -574,11 +901,8 @@ class MainActivity : Activity() {
     }
 
     private fun setStatus(text: String) = handler.post { statusText.text = text }
-    private fun appendOutput(text: String) = handler.post {
-        outputText.text = (outputText.text.toString() + "\n\n" + text).trim()
-    }
 
-    private fun runGroup() {
+private fun runGroup() {
         saveApiSettings()
         val apiKey = apiKeyInput.text.toString().trim()
         val model = modelInput.text.toString().trim()
@@ -598,74 +922,181 @@ class MainActivity : Activity() {
         finalResult = ""
         runButton.isEnabled = false
         stopButton.isEnabled = true
-        outputText.text = "Topik: $question"
+        stopButton.alpha = 1f
         val mode = modeSpinner.selectedItemPosition
         val rounds = roundsSpinner.selectedItemPosition + 1
         val personas = db.personas()
+        val quote = pendingQuote
+        pendingQuote = null
+        quoteBar.visibility = View.GONE
+        val effective = question + (quote?.let {
+            "\n\nKutipan yang dibalas (${it.sender}): \"${it.text.take(600)}\""
+        } ?: "")
+        addBubble("Anda", question, own = true, quote = quote)
+        personas.keys.forEach { setAgentStatus(it, "Menunggu giliran") }
+        planText.text = when (mode) {
+            0 -> "Rencana relay: Rumi → Boone → Muse, tiap agen membaca dan " +
+                "mengutip balasan sebelumnya. $rounds putaran."
+            1 -> "Rencana review berurutan: Rumi bahan → Boone draf → Muse " +
+                "kritik & perbaiki. $rounds putaran revisi."
+            2 -> "Rencana paralel: semua agen menjawab bersamaan, lalu Muse " +
+                "meringkas bila putaran > 1."
+            else -> "Rencana commander: Muse membagi tugas (pemilik + urutan) → " +
+                "Rumi → Boone relay → Muse review final. $rounds putaran."
+        }
 
         Executors.newSingleThreadExecutor().execute {
             try {
                 val transcript = StringBuilder()
                 var last = ""
-                fun ask(name: String, userPrompt: String): String {
+                fun ask(name: String, userPrompt: String, quoteFrom: ChatMsg? = null): String {
                     if (stopRequested) throw InterruptedException("Dibatalkan pengguna")
                     setStatus("✍️ $name sedang mengetik…")
-                    val reply = api.chat(personas[name] ?: "", userPrompt)
-                    appendOutput("— $name —\n$reply")
-                    transcript.append("\n\n[$name]\n").append(reply)
-                    return reply
+                    setAgentStatus(name, "✍️ mengetik…")
+                    handler.post { userMetaView?.text = "✓✓ Dibaca • ${nowTime()}" }
+                    showTyping(name)
+                    try {
+                        val reply = api.chat(personas[name] ?: "", userPrompt)
+                        lastAgentMsg = addBubble(name, reply, own = false, quote = quoteFrom)
+                        transcript.append("\n\n[$name]\n").append(reply)
+                        setAgentStatus(name, "✓ Selesai")
+                        return reply
+                    } finally {
+                        hideTyping(name)
+                    }
                 }
                 when (mode) {
-                    0 -> { // Estafet
-                        var context = "Topik: $question"
+                    0 -> { // Estafet relay berurutan
+                        var context = "Topik: $effective"
+                        var prev: ChatMsg? = null
                         repeat(rounds) {
                             for (name in personas.keys) {
-                                last = ask(name, "$context\n\nLanjutkan sesuai peranmu, baca balasan sebelumnya.")
-                                context = "Topik: $question\n\nDiskusi sejauh ini:$transcript"
+                                last = ask(
+                                    name,
+                                    "$context\n\nLanjutkan sesuai peranmu, baca balasan sebelumnya.",
+                                    prev
+                                )
+                                prev = lastAgentMsg
+                                context = "Topik: $effective\n\nDiskusi sejauh ini:$transcript"
                             }
                         }
                     }
-                    1 -> { // Review Flow
-                        var draft = ask("Rumi", "Topik: $question\n\nBuat bahan awal sesuai peranmu.")
-                        draft = ask("Boone", "Topik: $question\n\nBahan Rumi:\n$draft\n\nUbah jadi draf siap produksi.")
+                    1 -> { // Review berurutan
+                        var draft = ask("Rumi", "Topik: $effective\n\nBuat bahan awal sesuai peranmu.")
+                        var prev = lastAgentMsg
+                        draft = ask(
+                            "Boone",
+                            "Topik: $effective\n\nBahan Rumi:\n$draft\n\nUbah jadi draf siap produksi.",
+                            prev
+                        )
+                        prev = lastAgentMsg
                         repeat(rounds) {
-                            last = ask("Muse", "Topik: $question\n\nDraf:\n$draft\n\nKritik dan perbaiki, keluarkan paket final.")
+                            last = ask(
+                                "Muse",
+                                "Topik: $effective\n\nDraf:\n$draft\n\nKritik dan perbaiki, keluarkan paket final.",
+                                prev
+                            )
+                            prev = lastAgentMsg
                             if (it < rounds - 1) {
-                                draft = ask("Boone", "Topik: $question\n\nKritik Muse:\n$last\n\nRevisi drafmu sesuai kritik.")
+                                draft = ask(
+                                    "Boone",
+                                    "Topik: $effective\n\nKritik Muse:\n$last\n\nRevisi drafmu sesuai kritik.",
+                                    prev
+                                )
+                                prev = lastAgentMsg
                             }
                         }
                     }
-                    else -> { // Paralel
+                    2 -> { // Paralel
                         val pool = Executors.newFixedThreadPool(personas.size)
                         val futures = personas.keys.map { name ->
                             pool.submit<String> {
                                 setStatus("✍️ Semua agen sedang mengetik…")
-                                val reply = api.chat(personas[name] ?: "", "Topik: $question\n\nJawab sesuai peranmu.")
-                                appendOutput("— $name —\n$reply")
-                                "[$name]\n$reply"
+                                setAgentStatus(name, "✍️ mengetik…")
+                                handler.post { userMetaView?.text = "✓✓ Dibaca • ${nowTime()}" }
+                                showTyping(name)
+                                try {
+                                    val reply = api.chat(
+                                        personas[name] ?: "",
+                                        "Topik: $effective\n\nJawab sesuai peranmu."
+                                    )
+                                    addBubble(name, reply, own = false)
+                                    setAgentStatus(name, "✓ Selesai")
+                                    "[$name]\n$reply"
+                                } finally {
+                                    hideTyping(name)
+                                }
                             }
                         }
                         last = futures.joinToString("\n\n") { it.get() }
                         pool.shutdown()
+                        transcript.append("\n\n").append(last)
                         if (rounds > 1) {
-                            last = ask("Muse", "Topik: $question\n\nJawaban paralel:\n$last\n\nRingkas jadi paket final.")
+                            last = ask(
+                                "Muse",
+                                "Topik: $effective\n\nJawaban paralel:\n$last\n\nRingkas jadi paket final."
+                            )
+                        }
+                    }
+                    else -> { // Commander: bagi tugas -> relay -> review final
+                        val plan = ask(
+                            "Muse",
+                            "Topik: $effective\n\nKamu commander. Bagi tugas singkat: " +
+                                "pemilik (Rumi/Boone/Muse), urutan relay, tenggat giliran, " +
+                                "dan ukuran hasil. Jangan kerjakan isinya."
+                        )
+                        var prev = lastAgentMsg
+                        val bahan = ask(
+                            "Rumi",
+                            "Topik: $effective\n\nRencana commander:\n$plan\n\nKerjakan bagianmu.",
+                            prev
+                        )
+                        prev = lastAgentMsg
+                        var draft = ask(
+                            "Boone",
+                            "Topik: $effective\n\nRencana commander:\n$plan\n\nBahan Rumi:\n$bahan\n\nKerjakan bagianmu jadi draf siap produksi.",
+                            prev
+                        )
+                        prev = lastAgentMsg
+                        repeat(rounds) {
+                            last = ask(
+                                "Muse",
+                                "Topik: $effective\n\nDraf Boone:\n$draft\n\nReview final commander: perbaiki, keluarkan paket final.",
+                                prev
+                            )
+                            prev = lastAgentMsg
+                            if (it < rounds - 1) {
+                                draft = ask(
+                                    "Boone",
+                                    "Topik: $effective\n\nReview Muse:\n$last\n\nRevisi sesuai review.",
+                                    prev
+                                )
+                                prev = lastAgentMsg
+                            }
                         }
                     }
                 }
                 finalResult = last
                 db.addHistory(
-                    listOf("Estafet", "Review Flow", "Paralel")[mode], question, transcript.toString().trim()
+                    listOf("Estafet relay", "Review berurutan", "Paralel", "Commander")[mode],
+                    question, transcript.toString().trim()
                 )
-                setStatus("Selesai. Hasil final siap disalin ke tab Muse.")
+                setStatus("Selesai ✓✓ Hasil final siap disalin ke tab Muse.")
             } catch (e: InterruptedException) {
                 setStatus("Dibatalkan.")
+                personas.keys.forEach { setAgentStatus(it, "Siap") }
             } catch (e: Exception) {
-                if (stopRequested) setStatus("Dibatalkan.")
-                else setStatus("Gagal: ${e.message}")
+                if (stopRequested) {
+                    setStatus("Dibatalkan.")
+                } else {
+                    setStatus("Gagal: ${e.message}")
+                    personas.keys.forEach { setAgentStatus(it, "Gagal") }
+                }
             } finally {
                 handler.post {
                     runButton.isEnabled = true
                     stopButton.isEnabled = false
+                    stopButton.alpha = 0.4f
                 }
                 runningApi = null
             }
@@ -677,7 +1108,7 @@ class MainActivity : Activity() {
     private fun buildHistoryPage(): ScrollView {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 8, 32, 32)
+            setPadding(dp(16), dp(8), dp(16), dp(32))
         }
         col.addView(label("Backup lokal (JSON: akun, prompt, riwayat — tanpa cookie, tanpa API key)"))
         col.addView(actionButton("Ekspor JSON") {
@@ -702,6 +1133,7 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
+            setBackgroundColor(bg)
             addView(col)
         }
     }
@@ -720,9 +1152,9 @@ class MainActivity : Activity() {
         items.forEach { item ->
             historyList.addView(TextView(this).apply {
                 text = "${fmt.format(Date(item.createdAt))} · ${item.mode}\n${item.prompt}"
-                setTextColor(textMain)
-                setBackgroundColor(surface)
-                setPadding(24, 20, 24, 20)
+                setTextColor(textMain); textSize = 15f
+                background = rounded(surface, 36f, separator)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 setOnClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("${item.mode} — ${item.prompt.take(60)}")
