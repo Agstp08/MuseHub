@@ -28,6 +28,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -102,6 +103,10 @@ class MainActivity : Activity() {
     private var pendingQuote: ChatMsg? = null
     private var lastAgentMsg: ChatMsg? = null
     private var userMetaView: TextView? = null
+    private val agentChecks = mutableMapOf<String, CheckBox>()
+    private lateinit var groupNameText: TextView
+    @Volatile private var turnCounter = 0
+    @Volatile private var turnLimit = 0
 
     private data class ChatMsg(
         val id: Int, val sender: String, val text: String,
@@ -548,6 +553,34 @@ private fun buildGroupPage(): ScrollView {
             ).apply { topMargin = dp(10) }
         }
         panel.addView(planText)
+        panel.addView(TextView(this).apply {
+            text = "AGEN AKTIF DI GRUP INI"; textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(textDim)
+            setPadding(0, dp(14), 0, dp(2))
+        })
+        val checkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        roles.keys.forEach { name ->
+            val cb = CheckBox(this).apply {
+                text = name; isChecked = true; textSize = 15f; setTextColor(textMain)
+                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+            }
+            agentChecks[name] = cb
+            checkRow.addView(cb)
+        }
+        panel.addView(checkRow)
+        groupNameText = TextView(this).apply {
+            text = "Grup: Grup Utama (Rumi, Boone, Muse)"
+            textSize = 13f; setTextColor(textDim)
+        }
+        panel.addView(groupNameText)
+        val groupRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        groupRow.addView(secondaryButton("Simpan Grup") { saveGroupDialog() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) }
+        })
+        groupRow.addView(secondaryButton("Muat Grup") { loadGroupDialog() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) }
+        })
+        panel.addView(groupRow)
         col.addView(panel)
 
         // Area chat gelembung ala iMessage
@@ -569,7 +602,7 @@ private fun buildGroupPage(): ScrollView {
                 listOf(
                     "Estafet relay (Rumi → Boone → Muse)",
                     "Review berurutan (draf → kritik → revisi)",
-                    "Paralel (semua bersamaan)",
+                    "Broadcast (satu topik ke semua agen aktif)",
                     "Commander (bagi tugas → relay → review final)"
                 )
             )
@@ -697,6 +730,59 @@ private fun buildGroupPage(): ScrollView {
             setBackgroundColor(bg)
             addView(col)
         }
+    }
+
+    // Preset grup lokal (nama, agen aktif, mode, putaran) — tanpa cookie/API key.
+    private fun groupPrefs() = getSharedPreferences("musehub_groups", Context.MODE_PRIVATE)
+
+    private fun selectedAgents(): List<String> =
+        listOf("Rumi", "Boone", "Muse").filter { agentChecks[it]?.isChecked == true }
+
+    private fun saveGroupDialog() {
+        if (selectedAgents().isEmpty()) { toast("Pilih minimal 1 agen aktif"); return }
+        val field = input("Nama grup, mis. Grup Sejarah")
+        AlertDialog.Builder(this).setTitle("Simpan grup").setView(field)
+            .setPositiveButton("Simpan") { _, _ ->
+                val name = field.text.toString().trim()
+                if (name.isEmpty()) return@setPositiveButton
+                val all = JSONObject(groupPrefs().getString("groups", "{}") ?: "{}")
+                all.put(name, JSONObject().apply {
+                    put("agents", JSONArray(selectedAgents()))
+                    put("mode", modeSpinner.selectedItemPosition)
+                    put("rounds", roundsSpinner.selectedItemPosition)
+                })
+                groupPrefs().edit().putString("groups", all.toString()).apply()
+                groupNameText.text = "Grup: $name (${selectedAgents().joinToString(", ")})"
+                toast("Grup $name tersimpan di HP ini")
+            }.setNegativeButton("Batal", null).show()
+    }
+
+    private fun loadGroupDialog() {
+        val all = JSONObject(groupPrefs().getString("groups", "{}") ?: "{}")
+        val names = all.keys().asSequence().toList()
+        if (names.isEmpty()) { toast("Belum ada grup tersimpan"); return }
+        AlertDialog.Builder(this).setTitle("Muat grup")
+            .setItems(names.toTypedArray()) { _, which ->
+                val name = names[which]
+                val g = all.getJSONObject(name)
+                val agents = g.optJSONArray("agents")
+                val active = mutableSetOf<String>()
+                if (agents != null) for (i in 0 until agents.length()) active += agents.getString(i)
+                agentChecks.forEach { (n, cb) -> cb.isChecked = n in active }
+                modeSpinner.setSelection(g.optInt("mode", 0).coerceIn(0, 3))
+                roundsSpinner.setSelection(g.optInt("rounds", 0).coerceIn(0, 2))
+                groupNameText.text = "Grup: $name (${active.joinToString(", ")})"
+                toast("Grup $name dimuat")
+            }
+            .setNeutralButton("Hapus grup…") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Hapus grup")
+                    .setItems(names.toTypedArray()) { _, which ->
+                        all.remove(names[which])
+                        groupPrefs().edit().putString("groups", all.toString()).apply()
+                        toast("Grup ${names[which]} dihapus")
+                    }.show()
+            }
+            .setNegativeButton("Batal", null).show()
     }
 
     private fun agentColor(name: String): Int = when (name) {
@@ -917,6 +1003,9 @@ private fun runGroup() {
         }
         val provider = if (providerSpinner.selectedItemPosition == 1) "gemini" else "openai"
         val api = Api(provider, baseUrlInput.text.toString(), model, apiKey)
+        if (selectedAgents().isEmpty()) {
+            toast("Pilih minimal 1 agen aktif di panel grup"); return
+        }
         runningApi = api
         stopRequested = false
         finalResult = ""
@@ -926,6 +1015,8 @@ private fun runGroup() {
         val mode = modeSpinner.selectedItemPosition
         val rounds = roundsSpinner.selectedItemPosition + 1
         val personas = db.personas()
+        val active = selectedAgents().filter { personas.containsKey(it) }
+        if (active.isEmpty()) { toast("Pilih minimal 1 agen aktif di panel grup"); return }
         val quote = pendingQuote
         pendingQuote = null
         quoteBar.visibility = View.GONE
@@ -933,17 +1024,28 @@ private fun runGroup() {
             "\n\nKutipan yang dibalas (${it.sender}): \"${it.text.take(600)}\""
         } ?: "")
         addBubble("Anda", question, own = true, quote = quote)
-        personas.keys.forEach { setAgentStatus(it, "Menunggu giliran") }
+        personas.keys.forEach {
+            setAgentStatus(it, if (it in active) "Menunggu giliran" else "Nonaktif")
+        }
+        turnCounter = 0
+        turnLimit = when (mode) {
+            0 -> active.size * rounds
+            1 -> maxOf(1, active.size - 1) + rounds + maxOf(0, rounds - 1)
+            2 -> active.size + if (rounds > 1) 1 else 0
+            else -> 1 + maxOf(1, active.size - 1) + rounds + maxOf(0, rounds - 1)
+        }
         planText.text = when (mode) {
             0 -> "Rencana relay: Rumi → Boone → Muse, tiap agen membaca dan " +
                 "mengutip balasan sebelumnya. $rounds putaran."
             1 -> "Rencana review berurutan: Rumi bahan → Boone draf → Muse " +
                 "kritik & perbaiki. $rounds putaran revisi."
-            2 -> "Rencana paralel: semua agen menjawab bersamaan, lalu Muse " +
-                "meringkas bila putaran > 1."
+            2 -> "Rencana broadcast: satu topik dikirim ke ${active.size} agen aktif " +
+                "bersamaan untuk dibandingkan, ringkasan bila putaran > 1."
             else -> "Rencana commander: Muse membagi tugas (pemilik + urutan) → " +
                 "Rumi → Boone relay → Muse review final. $rounds putaran."
         }
+        planText.text = planText.text.toString() +
+            " Batas giliran run ini: $turnLimit panggilan API."
 
         Executors.newSingleThreadExecutor().execute {
             try {
@@ -951,7 +1053,10 @@ private fun runGroup() {
                 var last = ""
                 fun ask(name: String, userPrompt: String, quoteFrom: ChatMsg? = null): String {
                     if (stopRequested) throw InterruptedException("Dibatalkan pengguna")
-                    setStatus("✍️ $name sedang mengetik…")
+                    if (++turnCounter > turnLimit) {
+                        throw InterruptedException("Batas giliran $turnLimit tercapai")
+                    }
+                    setStatus("✍️ $name sedang mengetik… (giliran $turnCounter/$turnLimit)")
                     setAgentStatus(name, "✍️ mengetik…")
                     handler.post { userMetaView?.text = "✓✓ Dibaca • ${nowTime()}" }
                     showTyping(name)
@@ -970,7 +1075,7 @@ private fun runGroup() {
                         var context = "Topik: $effective"
                         var prev: ChatMsg? = null
                         repeat(rounds) {
-                            for (name in personas.keys) {
+                            for (name in active) {
                                 last = ask(
                                     name,
                                     "$context\n\nLanjutkan sesuai peranmu, baca balasan sebelumnya.",
@@ -981,35 +1086,42 @@ private fun runGroup() {
                             }
                         }
                     }
-                    1 -> { // Review berurutan
-                        var draft = ask("Rumi", "Topik: $effective\n\nBuat bahan awal sesuai peranmu.")
-                        var prev = lastAgentMsg
-                        draft = ask(
-                            "Boone",
-                            "Topik: $effective\n\nBahan Rumi:\n$draft\n\nUbah jadi draf siap produksi.",
-                            prev
-                        )
-                        prev = lastAgentMsg
+                    1 -> { // Review berurutan (agen aktif: penyusun -> reviewer terakhir)
+                        val reviewer = active.last()
+                        val drafters = if (active.size > 1) active.dropLast(1) else active
+                        var draft = ""
+                        var prev: ChatMsg? = null
+                        for (drafter in drafters) {
+                            draft = ask(
+                                drafter,
+                                "Topik: $effective\n\n" +
+                                    (if (draft.isEmpty()) "Buat bahan/draf awal sesuai peranmu."
+                                     else "Bahan sebelumnya:\n$draft\n\nLanjutkan jadi draf siap produksi."),
+                                prev
+                            )
+                            prev = lastAgentMsg
+                        }
                         repeat(rounds) {
                             last = ask(
-                                "Muse",
+                                reviewer,
                                 "Topik: $effective\n\nDraf:\n$draft\n\nKritik dan perbaiki, keluarkan paket final.",
                                 prev
                             )
                             prev = lastAgentMsg
                             if (it < rounds - 1) {
                                 draft = ask(
-                                    "Boone",
-                                    "Topik: $effective\n\nKritik Muse:\n$last\n\nRevisi drafmu sesuai kritik.",
+                                    drafters.last(),
+                                    "Topik: $effective\n\nKritik $reviewer:\n$last\n\nRevisi drafmu sesuai kritik.",
                                     prev
                                 )
                                 prev = lastAgentMsg
                             }
                         }
                     }
-                    2 -> { // Paralel
-                        val pool = Executors.newFixedThreadPool(personas.size)
-                        val futures = personas.keys.map { name ->
+                    2 -> { // Broadcast ke semua agen aktif
+                        turnCounter += active.size
+                        val pool = Executors.newFixedThreadPool(active.size)
+                        val futures = active.map { name ->
                             pool.submit<String> {
                                 setStatus("✍️ Semua agen sedang mengetik…")
                                 setAgentStatus(name, "✍️ mengetik…")
@@ -1032,43 +1144,46 @@ private fun runGroup() {
                         pool.shutdown()
                         transcript.append("\n\n").append(last)
                         if (rounds > 1) {
+                            val summarizer = if ("Muse" in active) "Muse" else active.last()
                             last = ask(
-                                "Muse",
-                                "Topik: $effective\n\nJawaban paralel:\n$last\n\nRingkas jadi paket final."
+                                summarizer,
+                                "Topik: $effective\n\nJawaban broadcast:\n$last\n\nBandingkan dan ringkas jadi paket final."
                             )
                         }
                     }
-                    else -> { // Commander: bagi tugas -> relay -> review final
+                    else -> { // Commander: bagi tugas -> relay pekerja -> review final
+                        val commander = if ("Muse" in active) "Muse" else active.last()
+                        val workers = active.filter { it != commander }
+                            .ifEmpty { listOf(commander) }
                         val plan = ask(
-                            "Muse",
+                            commander,
                             "Topik: $effective\n\nKamu commander. Bagi tugas singkat: " +
-                                "pemilik (Rumi/Boone/Muse), urutan relay, tenggat giliran, " +
+                                "pemilik (${active.joinToString("/")}), urutan relay, tenggat giliran, " +
                                 "dan ukuran hasil. Jangan kerjakan isinya."
                         )
                         var prev = lastAgentMsg
-                        val bahan = ask(
-                            "Rumi",
-                            "Topik: $effective\n\nRencana commander:\n$plan\n\nKerjakan bagianmu.",
-                            prev
-                        )
-                        prev = lastAgentMsg
-                        var draft = ask(
-                            "Boone",
-                            "Topik: $effective\n\nRencana commander:\n$plan\n\nBahan Rumi:\n$bahan\n\nKerjakan bagianmu jadi draf siap produksi.",
-                            prev
-                        )
-                        prev = lastAgentMsg
+                        var draft = ""
+                        for (worker in workers) {
+                            draft = ask(
+                                worker,
+                                "Topik: $effective\n\nRencana commander:\n$plan\n\n" +
+                                    (if (draft.isEmpty()) "Kerjakan bagianmu sesuai peranmu."
+                                     else "Hasil sebelumnya:\n$draft\n\nLanjutkan bagianmu jadi draf siap produksi."),
+                                prev
+                            )
+                            prev = lastAgentMsg
+                        }
                         repeat(rounds) {
                             last = ask(
-                                "Muse",
-                                "Topik: $effective\n\nDraf Boone:\n$draft\n\nReview final commander: perbaiki, keluarkan paket final.",
+                                commander,
+                                "Topik: $effective\n\nDraf:\n$draft\n\nReview final commander: perbaiki, keluarkan paket final.",
                                 prev
                             )
                             prev = lastAgentMsg
                             if (it < rounds - 1) {
                                 draft = ask(
-                                    "Boone",
-                                    "Topik: $effective\n\nReview Muse:\n$last\n\nRevisi sesuai review.",
+                                    workers.last(),
+                                    "Topik: $effective\n\nReview $commander:\n$last\n\nRevisi sesuai review.",
                                     prev
                                 )
                                 prev = lastAgentMsg
@@ -1078,7 +1193,7 @@ private fun runGroup() {
                 }
                 finalResult = last
                 db.addHistory(
-                    listOf("Estafet relay", "Review berurutan", "Paralel", "Commander")[mode],
+                    listOf("Estafet relay", "Review berurutan", "Broadcast", "Commander")[mode],
                     question, transcript.toString().trim()
                 )
                 setStatus("Selesai ✓✓ Hasil final siap disalin ke tab Muse.")

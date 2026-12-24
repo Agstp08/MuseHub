@@ -13,8 +13,9 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    terkirim/dibaca. Pola grup aman dari repo multi-agent sebelumnya — review
    berurutan, relay berbatas giliran, commander membagi tugas dengan pemilik
    dan urutan jelas, panel status agen — tanpa cookie, tanpa proxy, dan
-   tanpa akun tambahan. Mode Estafet relay, Review berurutan, Paralel, dan
-   Commander; batas 1–3 putaran; tombol Stop; salin hasil final lalu pindah
+   tanpa akun tambahan. Mode Estafet relay, Review berurutan, Broadcast, dan
+   Commander; pilih agen aktif per grup, simpan/muat preset grup lokal,
+   batas giliran terhitung per run; batas 1–3 putaran; tombol Stop; salin hasil final lalu pindah
    ke tab akun Muse.
 3. **Riwayat & Backup Lokal** — SQLite lokal untuk akun, system prompt, dan
    riwayat. Ekspor/impor JSON tanpa cookie dan tanpa API key. Tampilan terang ala Apple iMessage.
@@ -36,3 +37,25 @@ mengunggahnya sebagai artifact **`musehub-debug-apk`** pada setiap push ke
 `main` atau lewat *Run workflow* manual.
 
 Lokal: JDK 17 + Gradle 8.7 + Android SDK 34, lalu `gradle assembleDebug`.
+
+## Duplikat fitur grup repo multi-agent — versi aman
+
+Pengalaman fitur grup `ldjx7/multi-agent-account-manager` ditiru semaksimal
+yang aman, mekanismenya diganti:
+
+| Fitur repo asal | Di MuseHub (aman) |
+|---|---|
+| Grup multi-AI | Grup Rumi/Boone/Muse, pilih agen aktif, preset grup tersimpan lokal |
+| Broadcast ke semua akun | Mode Broadcast: satu topik ke semua agen aktif via API resmi |
+| Relay antaragen | Mode Estafet relay, tiap agen membaca + mengutip balasan sebelumnya |
+| Review berurutan | Mode Review: penyusun → reviewer kritik → revisi berbatas putaran |
+| Commander membagi tugas | Mode Commander: bagi tugas pemilik/urutan → relay → review final |
+| Panel status akun | Panel status agen: siap/menunggu/mengetik/selesai + rencana commander |
+| Batas giliran | Batas putaran 1–3 + batas total panggilan API terhitung per run |
+| Reaksi, kutip, typing, centang | Gelembung iMessage: reaksi emoji, balas kutip, typing, ✓/✓✓ |
+
+Yang **tidak** ditiru: impor/sinkronisasi cookie, proxy per akun/rotasi IP,
+protokol tidak resmi/reverse-engineering, modul Pro tertutup, kendali
+komputer/MCP, dan akun tambahan. Sesi Muse tetap login langsung di
+WebView resmi `muse.ai` dengan profil terisolasi; grup berjalan lewat
+API resmi pilihan pengguna dengan key terenkripsi lokal.
