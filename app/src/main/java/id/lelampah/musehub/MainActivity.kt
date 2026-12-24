@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -25,6 +26,9 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 
 class MainActivity : AppCompatActivity() {
     private val db by lazy { MuseDb.get(this) }
@@ -38,12 +42,27 @@ class MainActivity : AppCompatActivity() {
     private val webViews = mutableMapOf<Long, WebView>()
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var lastResult: String = ""
+    private var diehaoWeb: WebView? = null
+    private var activeTab: String = "diehao"
 
     private val bg = Color.parseColor("#0B1220")
     private val card = Color.parseColor("#16233B")
     private val accent = Color.parseColor("#2F7CF6")
     private val fg = Color.WHITE
     private val muted = Color.parseColor("#A9B8D0")
+    // Apple Liquid Glass: material kaca tembus pandang hanya di permukaan
+    // kontrol/navigasi, sudut membulat besar, sorotan tepi tipis.
+    private fun glass(fill: Int, radius: Float = 36f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(fill)
+            setStroke(2, Color.argb(70, 255, 255, 255))
+        }
+    private fun glassBg(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(Color.parseColor("#101827"), Color.parseColor("#1B2440"), Color.parseColor("#0E2A2E"))
+    )
 
     private val prefs by lazy {
         val masterKey = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
@@ -75,43 +94,50 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         seed()
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glassBg() }
         val title = TextView(this).apply {
-            text = "MuseHub"; textSize = 22f; setTextColor(fg); setPadding(36, 28, 36, 8)
+            text = "Diehao"; textSize = 24f; setTextColor(fg); setPadding(36, 28, 36, 2)
         }
         root.addView(title)
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(20, 4, 20, 12) }
+        val subtitle = TextView(this).apply {
+            text = "Pengelola Akun AI · MuseHub Grup Chat"; textSize = 13f; setTextColor(muted); setPadding(36, 0, 36, 8)
+        }
+        root.addView(subtitle)
+        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(14, 4, 14, 12) }
+        nav.addView(navButton("Diehao") { showDiehao() })
         nav.addView(navButton("Akun Muse") { showAccounts() })
-        nav.addView(navButton("Grup Otomatis") { showGroup() })
+        nav.addView(navButton("Grup Chat") { showGroup() })
         nav.addView(navButton("Riwayat") { showHistory() })
         root.addView(nav)
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        showAccounts()
+        showDiehao()
     }
 
     private fun seed() {
-        if (db.dao().accounts().isEmpty()) {
-            listOf("Rumi", "Boone", "Muse").forEach { db.dao().insertAccount(Account(name = it)) }
-        }
+        // 6 slot agen: Rumi, Boone, Muse (lelampah), Sam, + 2 slot baru Agen 6 & Agen 7.
+        val existing = db.dao().accounts().map { it.name }.toSet()
+        listOf("Rumi", "Boone", "Muse", "Sam", "Agen 6", "Agen 7")
+            .filter { it !in existing }
+            .forEach { db.dao().insertAccount(Account(name = it)) }
         if (db.dao().personas().isEmpty()) DEFAULT_PERSONAS.forEach { db.dao().upsertPersona(it) }
     }
 
     private fun navButton(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; setTextColor(fg); setBackgroundColor(card)
+        text = label; textSize = 13f; setTextColor(fg); background = glass(Color.argb(120, 38, 52, 84))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(6, 0, 6, 0) }
         setOnClickListener { onClick() }
     }
 
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; setTextColor(fg); setBackgroundColor(accent); setOnClickListener { onClick() }
+        text = label; setTextColor(fg); background = glass(Color.argb(210, 47, 124, 246)); setOnClickListener { onClick() }
     }
     private fun label(text: String, size: Float = 15f, color: Int = fg) = TextView(this).apply {
         this.text = text; textSize = size; setTextColor(color); setPadding(8, 10, 8, 6)
     }
     private fun input(hint: String, value: String = "", password: Boolean = false, multi: Boolean = false) = EditText(this).apply {
-        this.hint = hint; setText(value); setTextColor(fg); setHintTextColor(muted); setBackgroundColor(card)
+        this.hint = hint; setText(value); setTextColor(fg); setHintTextColor(muted); background = glass(Color.argb(120, 38, 52, 84), 28f)
         setPadding(24, 18, 24, 18)
         if (password) inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         if (multi) { minLines = 3; gravity = Gravity.TOP }
@@ -123,8 +149,119 @@ class MainActivity : AppCompatActivity() {
     }
     private fun setContentView2(v: View) { content.removeAllViews(); content.addView(v, FrameLayout.LayoutParams(-1, -1)) }
 
+
+    // ---------- Tab Diehao (tampilan asli, Bahasa Indonesia, Liquid Glass) ----------
+    // Isi Diehao dibundel lokal di assets/www dan dilayani dari origin lokal
+    // https://diehao.local/ lewat shouldInterceptRequest (origin file://
+    // gagal di WebView). WebView hanya membuka berkas lokal; jaringan hanya
+    // lewat jembatan native MarkasBridge: HTTPS ke markas.lelampah.my.id
+    // dengan allowlist path /api/login, /api/dm, /api/message.
+    // Pengaman tugas aktif di dalam app: cookie/proxy/kontrol komputer/
+    // data diri/rekening tidak diaktifkan. Grup chat native tetap di tab
+    // "Grup Chat" (Grup Otomatis) dan berjalan seperti sebelumnya.
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    private fun showDiehao() {
+        activeTab = "diehao"
+        val web = diehaoWeb ?: WebView(this).also { w ->
+            w.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                mediaPlaybackRequiresUserGesture = true
+            }
+            w.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString().orEmpty()
+                    if (url.startsWith("https://diehao.local/")) return false
+                    toast("Pengaman tugas: tautan luar diblokir")
+                    return true
+                }
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse {
+                    val uri = request?.url
+                    if (uri?.host != "diehao.local") return blockedResponse()
+                    var path = uri.path.orEmpty()
+                    if (path.isEmpty() || path == "/") path = "/index.html"
+                    if (path.contains("..")) return blockedResponse()
+                    return try {
+                        val input = assets.open("www$path")
+                        WebResourceResponse(mimeOf(path), "UTF-8", 200, "OK",
+                            mapOf("Cache-Control" to "no-store",
+                                  "Access-Control-Allow-Origin" to "https://diehao.local"), input)
+                    } catch (e: Exception) {
+                        if (!path.contains(".")) {
+                            try {
+                                return WebResourceResponse("text/html", "UTF-8", assets.open("www/index.html"))
+                            } catch (ignored: Exception) { }
+                        }
+                        WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(),
+                            ByteArrayInputStream("404".toByteArray()))
+                    }
+                }
+            }
+            w.addJavascriptInterface(MarkasBridge(), "MarkasBridge")
+            w.setDownloadListener { _, _, _, _, _ -> toast("Pengaman tugas: unduhan diblokir") }
+            w.loadUrl("https://diehao.local/index.html")
+            diehaoWeb = w
+        }
+        (web.parent as? android.view.ViewGroup)?.removeView(web)
+        setContentView2(web)
+    }
+
+    private fun blockedResponse() = WebResourceResponse(
+        "text/plain", "UTF-8", 403, "Blocked", emptyMap(),
+        ByteArrayInputStream("Diblokir pengaman tugas".toByteArray()))
+
+    private fun mimeOf(path: String): String {
+        val p = path.lowercase()
+        return when {
+            p.endsWith(".html") -> "text/html"
+            p.endsWith(".js") || p.endsWith(".mjs") -> "text/javascript"
+            p.endsWith(".css") -> "text/css"
+            p.endsWith(".json") -> "application/json"
+            p.endsWith(".svg") -> "image/svg+xml"
+            p.endsWith(".png") -> "image/png"
+            p.endsWith(".jpg") || p.endsWith(".jpeg") -> "image/jpeg"
+            p.endsWith(".mp3") -> "audio/mpeg"
+            p.endsWith(".woff2") -> "font/woff2"
+            p.endsWith(".woff") -> "font/woff"
+            else -> "application/octet-stream"
+        }
+    }
+
+    /** Jembatan aman Diehao -> backend Markas live. Host dan path dikunci. */
+    class MarkasBridge {
+        @JavascriptInterface
+        fun post(path: String?, jsonBody: String?, token: String?): String {
+            return try {
+                val izin = setOf("/api/login", "/api/dm", "/api/message")
+                if (path == null || path !in izin) return hasil(403, "{\"error\":\"Path tidak diizinkan pengaman\"}")
+                if (jsonBody == null || jsonBody.length > 20000) return hasil(400, "{\"error\":\"Isi terlalu besar\"}")
+                val conn = URL("https://markas.lelampah.my.id$path").openConnection() as HttpsURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 15000
+                conn.readTimeout = 20000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                if (!token.isNullOrEmpty()) conn.setRequestProperty("Authorization", "Bearer $token")
+                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+                conn.disconnect()
+                hasil(status, body)
+            } catch (e: Exception) {
+                hasil(0, "{\"error\":\"Tidak bisa menghubungi Markas\"}")
+            }
+        }
+        private fun hasil(status: Int, body: String): String =
+            JSONObject().put("status", status).put("body", body).toString()
+    }
+
     // ---------- Tab Multi-Akun Muse ----------
     private fun showAccounts() {
+        activeTab = "akun"
         accounts = db.dao().accounts().toMutableList()
         if (currentAccount == null || accounts.none { it.id == currentAccount!!.id }) currentAccount = accounts.firstOrNull()
         val col = column()
@@ -135,14 +272,14 @@ class MainActivity : AppCompatActivity() {
         accounts.forEach { acc ->
             val b = Button(this).apply {
                 text = if (acc.id == currentAccount?.id) "● ${acc.name}" else acc.name
-                setTextColor(fg); setBackgroundColor(if (acc.id == currentAccount?.id) accent else card)
+                setTextColor(fg); background = glass(if (acc.id == currentAccount?.id) Color.argb(220, 47, 124, 246) else Color.argb(120, 38, 52, 84))
                 setOnClickListener { currentAccount = acc; showAccounts() }
                 setOnLongClickListener { editAccount(acc); true }
             }
             tabRow.addView(b)
         }
         tabRow.addView(Button(this).apply {
-            text = "+ Akun"; setTextColor(fg); setBackgroundColor(card)
+            text = "+ Akun"; setTextColor(fg); background = glass(Color.argb(120, 38, 52, 84))
             setOnClickListener { editAccount(null) }
         })
         tabs.addView(tabRow); col.addView(tabs)
@@ -233,14 +370,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        val d = diehaoWeb
         val web = currentAccount?.let { webViews[it.id] }
-        if (web != null && web.canGoBack() && content.getChildAt(0) != null) web.goBack() else super.onBackPressed()
+        when {
+            activeTab == "diehao" && d != null && d.canGoBack() -> d.goBack()
+            activeTab == "akun" && web != null && web.canGoBack() -> web.goBack()
+            else -> super.onBackPressed()
+        }
     }
 
     // ---------- Tab Grup Otomatis ----------
     private fun showGroup() {
+        activeTab = "grup"
         val col = column()
-        col.addView(label("Grup Otomatis — saling balas via API resmi", 19f))
+        col.addView(label("Grup Chat Otomatis — Rumi · Boone · Muse saling balas via API resmi", 19f))
         col.addView(label("API key diisi sendiri, disimpan terenkripsi di perangkat, tidak pernah di-hardcode/diekspor.", 13f, muted))
 
         val provider = Spinner(this).apply {
@@ -380,6 +523,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Riwayat & Backup Lokal ----------
     private fun showHistory() {
+        activeTab = "riwayat"
         val col = column()
         col.addView(label("Riwayat Grup Otomatis", 19f))
         col.addView(btn("⬆ Ekspor JSON (akun, prompt, riwayat — tanpa cookie/API key)") {
@@ -439,6 +583,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         groupJob?.cancel(); scope.cancel()
         webViews.values.forEach { it.destroy() }
+        diehaoWeb?.destroy()
         super.onDestroy()
     }
 }

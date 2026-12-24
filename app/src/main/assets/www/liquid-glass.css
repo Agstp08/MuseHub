@@ -1,0 +1,75 @@
+/* Lapisan Liquid Glass (gaya Apple iOS 26) di atas tampilan asli Diehao.
+   Hanya mengubah material permukaan kontrol/navigasi/kartu menjadi kaca
+   melayang; tidak menghilangkan, menyembunyikan, atau mengubah fitur asli.
+   Sesuai HIG: kaca hanya lapisan kontrol, isi tetap terbaca. */
+:root{
+  --kaca-terang:rgba(255,255,255,.58);
+  --kaca-gelap:rgba(28,32,42,.55);
+  --kaca-tepi:rgba(255,255,255,.55);
+  --kaca-bayang:0 8px 32px rgba(15,23,42,.18),inset 0 1px 0 rgba(255,255,255,.65),inset 0 -1px 0 rgba(255,255,255,.18);
+}
+body{
+  background:
+    radial-gradient(900px 520px at 15% -10%,rgba(96,165,250,.45),transparent 60%),
+    radial-gradient(800px 520px at 95% 0%,rgba(244,114,182,.32),transparent 55%),
+    radial-gradient(900px 700px at 50% 115%,rgba(52,211,153,.30),transparent 60%),
+    #eef2f8 !important;
+}
+@media (prefers-color-scheme:dark){
+  body{background:
+    radial-gradient(900px 520px at 15% -10%,rgba(59,130,246,.40),transparent 60%),
+    radial-gradient(800px 520px at 95% 0%,rgba(168,85,247,.30),transparent 55%),
+    radial-gradient(900px 700px at 50% 115%,rgba(16,185,129,.24),transparent 60%),
+    #0d1117 !important;}
+}
+/* Permukaan kontrol & kartu: kaca buram melayang, sudut konsentris */
+button,[role="button"],input,textarea,select,
+[class*="card"],[class*="panel"],[class*="sidebar"],[class*="toolbar"],
+[class*="header"],[class*="nav"],[class*="modal"],[class*="dialog"],
+[class*="menu"],[class*="popover"],[class*="dropdown"]{
+  backdrop-filter:blur(18px) saturate(160%) !important;
+  -webkit-backdrop-filter:blur(18px) saturate(160%) !important;
+}
+button,[role="button"]{
+  border-radius:999px !important;
+  box-shadow:var(--kaca-bayang);
+  transition:transform .18s ease,box-shadow .18s ease,background .18s ease;
+}
+button:active,[role="button"]:active{transform:scale(.97)}
+input,textarea,select{
+  border-radius:18px !important;
+  background:var(--kaca-terang) !important;
+  border:1px solid var(--kaca-tepi) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 4px 18px rgba(15,23,42,.10);
+  font-size:16px; /* cegah zoom otomatis iOS/Android */
+}
+[class*="card"],[class*="panel"],[class*="modal"],[class*="dialog"]{
+  border-radius:26px !important;
+  border:1px solid var(--kaca-tepi) !important;
+  box-shadow:var(--kaca-bayang);
+}
+[class*="sidebar"],[class*="toolbar"],[class*="header"],[class*="nav"]{
+  border:1px solid var(--kaca-tepi) !important;
+  box-shadow:var(--kaca-bayang);
+}
+@media (prefers-color-scheme:dark){
+  input,textarea,select{background:var(--kaca-gelap) !important;border-color:rgba(255,255,255,.22) !important}
+  [class*="card"],[class*="panel"],[class*="modal"],[class*="dialog"],
+  [class*="sidebar"],[class*="toolbar"],[class*="header"],[class*="nav"]{
+    border-color:rgba(255,255,255,.20) !important;
+    box-shadow:0 8px 32px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28);
+  }
+}
+/* Fallback bila backdrop-filter tidak didukung: warna tembus pandang tetap terbaca */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  input,textarea,select{background:rgba(255,255,255,.92) !important}
+  @media (prefers-color-scheme:dark){input,textarea,select{background:rgba(28,32,42,.94) !important}}
+}
+@media (prefers-reduced-transparency:reduce){
+  *{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
+}
+@media (prefers-reduced-motion:reduce){
+  button,[role="button"]{transition:none}
+  button:active,[role="button"]:active{transform:none}
+}
+:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
