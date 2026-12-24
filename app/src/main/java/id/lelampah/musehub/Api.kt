@@ -7,50 +7,88 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-object Api {
-    /** provider: "openai" (OpenAI-compatible) atau "gemini" (Gemini REST). API key milik pengguna, tidak di-hardcode. */
-    fun chat(provider: String, baseUrl: String, model: String, apiKey: String, system: String, user: String): String {
-        return if (provider == "gemini") gemini(baseUrl, model, apiKey, system, user)
-        else openAi(baseUrl, model, apiKey, system, user)
+/**
+ * Klien API resmi saja: OpenAI-compatible Chat Completions atau Gemini REST.
+ * API key diisi pengguna sendiri, disimpan terenkripsi lokal, tidak pernah di-hardcode.
+ */
+class Api(
+    private val provider: String, // "openai" atau "gemini"
+    private val baseUrl: String,
+    private val model: String,
+    private val apiKey: String
+) {
+    @Volatile var cancelled = false
+    @Volatile private var connection: HttpURLConnection? = null
+
+    fun cancel() {
+        cancelled = true
+        try { connection?.disconnect() } catch (_: Exception) {}
     }
 
-    private fun openAi(baseUrl: String, model: String, apiKey: String, system: String, user: String): String {
-        val url = baseUrl.trimEnd('/') + "/chat/completions"
-        val body = JSONObject()
-            .put("model", model)
-            .put("messages", JSONArray()
-                .put(JSONObject().put("role", "system").put("content", system))
-                .put(JSONObject().put("role", "user").put("content", user)))
-        val json = post(url, body.toString(), mapOf("Authorization" to "Bearer $apiKey"))
-        return JSONObject(json).getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content")
+    fun chat(systemPrompt: String, userPrompt: String): String {
+        if (cancelled) throw InterruptedException("Dibatalkan")
+        return if (provider == "gemini") chatGemini(systemPrompt, userPrompt)
+        else chatOpenAi(systemPrompt, userPrompt)
     }
 
-    private fun gemini(baseUrl: String, model: String, apiKey: String, system: String, user: String): String {
-        val root = baseUrl.ifBlank { "https://generativelanguage.googleapis.com/v1beta" }.trimEnd('/')
-        val url = "$root/models/$model:generateContent"
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
-            .put("contents", JSONArray().put(JSONObject().put("role", "user")
-                .put("parts", JSONArray().put(JSONObject().put("text", user)))))
-        val json = post(url, body.toString(), mapOf("x-goog-api-key" to apiKey))
-        return JSONObject(json).getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text")
+    private fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        connection = conn
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            if (cancelled) throw InterruptedException("Dibatalkan")
+            if (code !in 200..299) throw RuntimeException("HTTP $code: ${text.take(300)}")
+            return JSONObject(text)
+        } finally {
+            connection = null
+            conn.disconnect()
+        }
     }
 
-    private fun post(url: String, body: String, headers: Map<String, String>): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.connectTimeout = 30_000
-        conn.readTimeout = 120_000
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "application/json")
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
-        if (code !in 200..299) throw RuntimeException("HTTP $code: ${text.take(300)}")
-        return text
+    private fun chatOpenAi(systemPrompt: String, userPrompt: String): String {
+        val base = baseUrl.trim().trimEnd('/').ifBlank { "https://api.openai.com/v1" }
+        val body = JSONObject().apply {
+            put("model", model)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
+                put(JSONObject().apply { put("role", "user"); put("content", userPrompt) })
+            })
+        }
+        val json = post("$base/chat/completions", mapOf("Authorization" to "Bearer $apiKey"), body)
+        return json.getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content").trim()
+    }
+
+    private fun chatGemini(systemPrompt: String, userPrompt: String): String {
+        val base = baseUrl.trim().trimEnd('/')
+            .ifBlank { "https://generativelanguage.googleapis.com/v1beta" }
+        val body = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().apply { put("text", systemPrompt) }))
+            })
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().apply { put("text", userPrompt) }))
+            }))
+        }
+        val json = post(
+            "$base/models/$model:generateContent",
+            mapOf("x-goog-api-key" to apiKey), body
+        )
+        val parts = json.getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts")
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
+        return sb.toString().trim()
     }
 }
