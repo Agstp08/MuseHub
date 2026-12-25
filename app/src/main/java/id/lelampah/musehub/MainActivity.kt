@@ -32,6 +32,14 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaRecorder
+import android.content.pm.PackageManager
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.io.File
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -112,6 +120,16 @@ class MainActivity : Activity() {
     private lateinit var agentPanelBox: LinearLayout
     private lateinit var agentCheckBox: LinearLayout
     private lateinit var personaBox: LinearLayout
+    private lateinit var groupListBox: LinearLayout
+    private lateinit var attachLabel: TextView
+    private var activeGroupName: String = "Grup Utama"
+    private var pendingPhotoGroup: String? = null
+    private var pendingAttachKind: String? = null
+    private var pendingAttachName: String = ""
+    private var pendingAttachUri: Uri? = null
+    private var pendingAttachFile: File? = null
+    private var recorder: MediaRecorder? = null
+    private var recordingFile: File? = null
     private lateinit var groupNameText: TextView
     @Volatile private var turnCounter = 0
     @Volatile private var turnLimit = 0
@@ -484,6 +502,33 @@ class MainActivity : Activity() {
                 fileCallback?.onReceiveValue(uris)
                 fileCallback = null
             }
+            REQ_GROUP_PHOTO -> if (resultCode == RESULT_OK) data?.data?.let { uri ->
+                val groupName = pendingPhotoGroup
+                pendingPhotoGroup = null
+                if (groupName != null) {
+                    try {
+                        val dest = File(
+                            filesDir,
+                            "group-photo-" + groupName.replace(Regex("[^A-Za-z0-9]"), "_") + ".jpg"
+                        )
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            dest.outputStream().use { input.copyTo(it) }
+                        }
+                        val groups = loadWaGroups()
+                        groups.firstOrNull { it.name == groupName }?.photo = dest.absolutePath
+                        saveWaGroups(groups); refreshGroupList()
+                        toast("Foto grup $groupName diganti")
+                    } catch (e: Exception) {
+                        toast("Ganti foto gagal: ${e.message}")
+                    }
+                }
+            }
+            REQ_ATTACH_IMAGE -> if (resultCode == RESULT_OK) data?.data?.let {
+                setAttachment("image", "gambar.jpg", it, null)
+            }
+            REQ_ATTACH_DOC -> if (resultCode == RESULT_OK) data?.data?.let {
+                setAttachment("doc", it.lastPathSegment ?: "dokumen", it, null)
+            }
             REQ_EXPORT -> if (resultCode == RESULT_OK) data?.data?.let { exportJson(it) }
             REQ_IMPORT -> if (resultCode == RESULT_OK) data?.data?.let { importJson(it) }
         }
@@ -522,6 +567,17 @@ private fun buildGroupPage(): ScrollView {
             text = "Relay berurutan • review • commander membagi tugas. " +
                 "Tanpa cookie, tanpa proxy, tanpa akun tambahan."
             textSize = 13f; setTextColor(textDim); setPadding(0, dp(4), 0, dp(10))
+        })
+        panel.addView(TextView(this).apply {
+            text = "DAFTAR GRUP"; textSize = 11f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textDim); setPadding(0, dp(4), 0, dp(4))
+        })
+        groupListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(groupListBox)
+        panel.addView(actionButton("+ Buat Grup") { createGroupDialog() })
+        panel.addView(TextView(this).apply {
+            text = "Ketuk grup untuk membuka, tekan lama untuk kelola. Anda admin grup."
+            textSize = 12f; setTextColor(textDim); setPadding(0, dp(6), 0, dp(8))
         })
         agentPanelBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         panel.addView(agentPanelBox)
@@ -655,6 +711,25 @@ private fun buildGroupPage(): ScrollView {
         }
         col.addView(quoteBar)
 
+        val attachRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        attachRow.addView(secondaryButton("📷 Gambar") { pickAttachment("image") }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(4) }
+        })
+        attachRow.addView(secondaryButton("🎤 Suara") { toggleVoiceRecord() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                leftMargin = dp(4); rightMargin = dp(4)
+            }
+        })
+        attachRow.addView(secondaryButton("📄 Dokumen") { pickAttachment("doc") }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(4) }
+        })
+        col.addView(attachRow)
+        attachLabel = TextView(this).apply {
+            text = "Tanpa lampiran"; textSize = 12f; setTextColor(textDim)
+            setPadding(dp(4), dp(4), dp(4), 0)
+            setOnClickListener { clearAttachment() }
+        }
+        col.addView(attachLabel)
         col.addView(label("Pertanyaan / topik untuk grup"))
         promptInput = input("Topik untuk grup…").apply {
             minLines = 2; gravity = Gravity.TOP
@@ -753,6 +828,349 @@ private fun buildGroupPage(): ScrollView {
         }
     }
 
+
+    // ================= Grup ala WA =================
+    // Daftar grup lokal: nama, foto (emoji/file galeri), anggota, admin Anda.
+    // Pesan gelembung, balas kutip, reaksi, centang sudah ada di area chat.
+
+    private data class WaGroup(
+        val name: String, var photo: String, val members: MutableList<String>
+    )
+
+    private fun loadWaGroups(): MutableList<WaGroup> {
+        val raw = groupPrefs().getString("wa_groups", null)
+        if (raw.isNullOrBlank()) {
+            return mutableListOf(WaGroup("Grup Utama", "👥", mutableListOf("Rumi", "Boone", "Muse")))
+        }
+        val arr = JSONArray(raw)
+        val out = mutableListOf<WaGroup>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val members = mutableListOf<String>()
+            val ma = o.optJSONArray("members") ?: JSONArray()
+            for (j in 0 until ma.length()) members += ma.getString(j)
+            out += WaGroup(o.optString("name"), o.optString("photo", "👥"), members)
+        }
+        return out.ifEmpty {
+            mutableListOf(WaGroup("Grup Utama", "👥", mutableListOf("Rumi", "Boone", "Muse")))
+        }
+    }
+
+    private fun saveWaGroups(groups: List<WaGroup>) {
+        val arr = JSONArray()
+        groups.forEach { g ->
+            arr.put(JSONObject().apply {
+                put("name", g.name); put("photo", g.photo)
+                put("members", JSONArray(g.members)); put("admin", "Anda")
+            })
+        }
+        groupPrefs().edit().putString("wa_groups", arr.toString()).apply()
+    }
+
+    private fun refreshGroupList() {
+        if (!::groupListBox.isInitialized) return
+        groupListBox.removeAllViews()
+        loadWaGroups().forEach { g ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = rounded(
+                    if (g.name == activeGroupName) Color.parseColor("#E8F3FF") else surface,
+                    36f, separator
+                )
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                setOnClickListener { openWaGroup(g) }
+                setOnLongClickListener { manageWaGroup(g); true }
+            }
+            val photoFile = File(g.photo)
+            if (g.photo.startsWith("/") && photoFile.exists()) {
+                row.addView(ImageView(this).apply {
+                    setImageBitmap(BitmapFactory.decodeFile(g.photo))
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+                })
+            } else {
+                row.addView(TextView(this).apply {
+                    text = g.photo.ifBlank { "👥" }; textSize = 24f; gravity = Gravity.CENTER
+                    background = rounded(Color.parseColor("#DCF8C6"), 999f)
+                    layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+                })
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                ).apply { leftMargin = dp(12) }
+            }
+            texts.addView(TextView(this).apply {
+                text = g.name; textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(textMain)
+            })
+            texts.addView(TextView(this).apply {
+                text = "Anda (admin), " + g.members.joinToString(", ")
+                textSize = 13f; setTextColor(textDim)
+            })
+            row.addView(texts)
+            groupListBox.addView(row)
+        }
+    }
+
+    private fun openWaGroup(g: WaGroup) {
+        activeGroupName = g.name
+        agentChecks.forEach { (name, cb) -> cb.isChecked = name in g.members }
+        if (::groupNameText.isInitialized) {
+            groupNameText.text = "Grup aktif: ${g.name} • Admin: Anda • " +
+                g.members.joinToString(", ")
+        }
+        refreshGroupList()
+        toast("Grup ${g.name} dibuka")
+    }
+
+    private fun createGroupDialog() {
+        val personas = db.personas().keys.toList()
+        val nameField = input("Nama grup, mis. Grup Sejarah")
+        val photoField = input("Foto grup: emoji, mis. 🌙", "👥")
+        val checks = personas.map { name ->
+            CheckBox(this).apply {
+                text = name; isChecked = name in listOf("Rumi", "Boone", "Muse")
+                textSize = 15f; setTextColor(textMain)
+            }
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(nameField); addView(photoField)
+            addView(TextView(this@MainActivity).apply {
+                text = "Pilih anggota (Anda otomatis admin):"
+                textSize = 13f; setTextColor(textDim); setPadding(0, dp(10), 0, dp(2))
+            })
+            checks.forEach { addView(it) }
+        }
+        AlertDialog.Builder(this).setTitle("Buat grup").setView(box)
+            .setPositiveButton("Buat") { _, _ ->
+                val name = nameField.text.toString().trim()
+                val members = personas.filterIndexed { i, _ -> checks[i].isChecked }
+                if (name.isEmpty() || members.isEmpty()) {
+                    toast("Nama grup dan minimal 1 anggota wajib"); return@setPositiveButton
+                }
+                val groups = loadWaGroups()
+                if (groups.any { it.name == name }) {
+                    toast("Grup $name sudah ada"); return@setPositiveButton
+                }
+                val g = WaGroup(
+                    name, photoField.text.toString().trim().ifBlank { "👥" },
+                    members.toMutableList()
+                )
+                groups += g
+                saveWaGroups(groups)
+                openWaGroup(g)
+                toast("Grup $name dibuat, Anda admin")
+            }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    private fun manageWaGroup(g: WaGroup) {
+        AlertDialog.Builder(this).setTitle("${g.name} • Admin: Anda")
+            .setItems(
+                arrayOf(
+                    "Buka grup", "Ubah nama & foto emoji", "Ganti foto dari galeri",
+                    "Tambah anggota", "Keluarkan anggota", "Hapus grup"
+                )
+            ) { _, which ->
+                when (which) {
+                    0 -> openWaGroup(g)
+                    1 -> {
+                        val nameField = input("Nama grup", g.name)
+                        val photoField = input(
+                            "Foto emoji", if (g.photo.startsWith("/")) "👥" else g.photo
+                        )
+                        val box = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(20), dp(8), dp(20), 0)
+                            addView(nameField); addView(photoField)
+                        }
+                        AlertDialog.Builder(this).setTitle("Ubah grup").setView(box)
+                            .setPositiveButton("Simpan") { _, _ ->
+                                val groups = loadWaGroups()
+                                val target = groups.firstOrNull { it.name == g.name }
+                                val newName = nameField.text.toString().trim()
+                                if (target != null && newName.isNotEmpty()) {
+                                    val old = target.name
+                                    val renamed = WaGroup(
+                                        newName,
+                                        photoField.text.toString().trim().ifBlank { "👥" },
+                                        target.members
+                                    )
+                                    groups[groups.indexOf(target)] = renamed
+                                    if (activeGroupName == old) activeGroupName = newName
+                                    saveWaGroups(groups); refreshGroupList()
+                                    toast("Grup diubah jadi $newName")
+                                }
+                            }.setNegativeButton("Batal", null).show()
+                    }
+                    2 -> {
+                        pendingPhotoGroup = g.name
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(
+                            Intent.createChooser(intent, "Pilih foto grup"), REQ_GROUP_PHOTO
+                        )
+                    }
+                    3 -> {
+                        val candidates = db.personas().keys.filter { it !in g.members }
+                        if (candidates.isEmpty()) {
+                            toast("Semua anggota sudah di grup ini. Tambah persona dulu.")
+                        } else {
+                            AlertDialog.Builder(this).setTitle("Tambah anggota")
+                                .setItems(candidates.toTypedArray()) { _, i ->
+                                    val groups = loadWaGroups()
+                                    groups.firstOrNull { it.name == g.name }
+                                        ?.members?.add(candidates[i])
+                                    saveWaGroups(groups); refreshGroupList()
+                                    toast("${candidates[i]} ditambahkan ke ${g.name}")
+                                }.show()
+                        }
+                    }
+                    4 -> {
+                        if (g.members.size <= 1) {
+                            toast("Grup wajib punya minimal 1 anggota")
+                        } else {
+                            AlertDialog.Builder(this).setTitle("Keluarkan anggota")
+                                .setItems(g.members.toTypedArray()) { _, i ->
+                                    val groups = loadWaGroups()
+                                    groups.firstOrNull { it.name == g.name }
+                                        ?.members?.remove(g.members[i])
+                                    saveWaGroups(groups); refreshGroupList()
+                                    toast("${g.members[i]} dikeluarkan dari ${g.name}")
+                                }.show()
+                        }
+                    }
+                    else -> {
+                        val groups = loadWaGroups()
+                        if (groups.size <= 1) {
+                            toast("Minimal 1 grup harus ada")
+                        } else {
+                            AlertDialog.Builder(this).setTitle("Hapus grup ${g.name}?")
+                                .setPositiveButton("Hapus") { _, _ ->
+                                    groups.removeAll { it.name == g.name }
+                                    saveWaGroups(groups)
+                                    if (activeGroupName == g.name) {
+                                        activeGroupName = groups.first().name
+                                    }
+                                    refreshGroupList()
+                                    toast("Grup ${g.name} dihapus")
+                                }.setNegativeButton("Batal", null).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Tutup", null).show()
+    }
+
+    // Lampiran chat: gambar & suara dikirim ke Markas, dokumen dicatat namanya
+    // (server Markas hanya menerima gambar/suara, maks ±400KB).
+    private fun pickAttachment(kind: String) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (kind == "image") "image/*" else "*/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            Intent.createChooser(intent, "Pilih lampiran"),
+            if (kind == "image") REQ_ATTACH_IMAGE else REQ_ATTACH_DOC
+        )
+    }
+
+    private fun setAttachment(kind: String, name: String, uri: Uri?, file: File?) {
+        pendingAttachKind = kind; pendingAttachName = name
+        pendingAttachUri = uri; pendingAttachFile = file
+        if (::attachLabel.isInitialized) {
+            attachLabel.text = "📎 $name (ketuk untuk batal)"
+        }
+    }
+
+    private fun clearAttachment() {
+        pendingAttachKind = null; pendingAttachName = ""
+        pendingAttachUri = null; pendingAttachFile = null
+        if (::attachLabel.isInitialized) attachLabel.text = "Tanpa lampiran"
+    }
+
+    private fun toggleVoiceRecord() {
+        if (recorder != null) {
+            try { recorder?.stop() } catch (_: Exception) {}
+            recorder?.release(); recorder = null
+            recordingFile?.let { setAttachment("audio", it.name, null, it) }
+            toast("Pesan suara siap dikirim")
+            return
+        }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_MIC
+            )
+            toast("Izinkan mikrofon, lalu ketuk Suara lagi")
+            return
+        }
+        val file = File(cacheDir, "suara-${System.currentTimeMillis()}.m4a")
+        try {
+            @Suppress("DEPRECATION")
+            recorder = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(64000)
+                setAudioSamplingRate(44100)
+                setOutputFile(file.absolutePath)
+                prepare(); start()
+            }
+            recordingFile = file
+            if (::attachLabel.isInitialized) {
+                attachLabel.text = "🎤 Merekam… ketuk Suara lagi untuk berhenti"
+            }
+        } catch (e: Exception) {
+            recorder = null
+            toast("Rekam gagal: ${e.message}")
+        }
+    }
+
+    /** Base64 lampiran siap kirim Markas, atau null bila dokumen/terlalu besar. */
+    private fun attachmentBase64(): Triple<String, String, String>? {
+        val kind = pendingAttachKind ?: return null
+        if (kind == "doc") return null
+        val bytes: ByteArray = when (kind) {
+            "image" -> {
+                val uri = pendingAttachUri ?: return null
+                val bmp = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it)
+                } ?: return null
+                val scale = minOf(1f, 1024f / maxOf(bmp.width, bmp.height))
+                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
+                    bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true
+                ) else bmp
+                var quality = 80
+                var out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                while (out.size() > 380_000 && quality > 30) {
+                    quality -= 15; out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                }
+                if (out.size() > 400_000) return null
+                out.toByteArray()
+            }
+            else -> {
+                val file = pendingAttachFile ?: return null
+                if (!file.exists() || file.length() > 400_000) return null
+                file.readBytes()
+            }
+        }
+        val mime = if (kind == "image") "image/jpeg" else "audio/mp4"
+        return Triple(kind, mime, Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }
+
     // Preset grup lokal (nama, agen aktif, mode, putaran) — tanpa cookie/API key.
     private fun groupPrefs() = getSharedPreferences("musehub_groups", Context.MODE_PRIVATE)
 
@@ -813,8 +1231,10 @@ private fun buildGroupPage(): ScrollView {
             }
         }
         if (::groupNameText.isInitialized) {
-            groupNameText.text = "Grup: ${personas.keys.joinToString(", ")}"
+            groupNameText.text = "Grup aktif: $activeGroupName • Admin: Anda • " +
+                personas.keys.joinToString(", ")
         }
+        refreshGroupList()
     }
 
     /** Tambah anggota baru (existing=null) atau ubah nama + prompt anggota. */
@@ -1457,7 +1877,21 @@ private fun runGroup() {
             try {
                 setStatus("Menghubungi Markas…")
                 val token = ensureMarkasToken(markas)
-                val sentId = markas.sendTopic(token, effective)
+                val attach = attachmentBase64()
+                val topicWithAttach = effective +
+                    (if (pendingAttachKind == "doc")
+                        "\n📄 Dokumen dilampirkan di HP: $pendingAttachName " +
+                            "(server Markas hanya menerima gambar/suara)"
+                     else if (pendingAttachKind != null && attach == null)
+                        "\n📎 Lampiran $pendingAttachName terlalu besar, tidak ikut terkirim"
+                     else "") +
+                    "\n(Grup: $activeGroupName)"
+                val sentId = markas.sendTopic(
+                    token, topicWithAttach,
+                    attach?.first, attach?.second,
+                    pendingAttachName, attach?.third
+                )
+                handler.post { clearAttachment() }
                 lastMarkasId = maxOf(lastMarkasId, sentId)
                 handler.post { userMetaView?.text = "✓✓ Terkirim ke Markas • ${nowTime()}" }
                 setStatus("Terkirim ke Markas ✓ Menunggu balasan Rumi, Boone, Muse…")
@@ -1653,5 +2087,9 @@ private fun runGroup() {
         private const val REQ_FILE = 1001
         private const val REQ_EXPORT = 1002
         private const val REQ_IMPORT = 1003
+        private const val REQ_GROUP_PHOTO = 1004
+        private const val REQ_ATTACH_IMAGE = 1005
+        private const val REQ_ATTACH_DOC = 1006
+        private const val REQ_MIC = 1007
     }
 }
