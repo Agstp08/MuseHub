@@ -8,7 +8,7 @@
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
-        android:label="MuseHub"
+        android:label="MuseHub 1.7"
         android:supportsRtl="true"
         android:theme="@style/Theme.MuseHub"
         android:usesCleartextTraffic="false">
