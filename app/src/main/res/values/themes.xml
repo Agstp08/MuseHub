@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Tampilan terang ala Apple iMessage -->
-    <style name="Theme.MuseHub" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F2F2F7</item>
-        <item name="android:statusBarColor">#FFFFFF</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:textColorPrimary">#000000</item>
-        <item name="android:colorAccent">#007AFF</item>
+    <!-- Latar hitam ala WA dark, teks terang nyaman -->
+    <style name="Theme.MuseHub" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B141A</item>
+        <item name="android:statusBarColor">#111B21</item>
+        <item name="android:navigationBarColor">#111B21</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:textColorPrimary">#E9EDEF</item>
+        <item name="android:textColorSecondary">#8696A0</item>
+        <item name="android:colorAccent">#00A884</item>
     </style>
 </resources>
