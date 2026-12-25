@@ -85,6 +85,11 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     // --- Grup otomatis ---
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var pinInput: EditText
+    private lateinit var markasStatus: TextView
+    private var runningMarkas: Markas? = null
+    @Volatile private var lastMarkasId: Long = 0
     private lateinit var providerSpinner: Spinner
     private lateinit var baseUrlInput: EditText
     private lateinit var modelInput: EditText
@@ -595,7 +600,39 @@ private fun buildGroupPage(): ScrollView {
             setPadding(0, dp(2), 0, dp(6))
         })
 
-        col.addView(label("Mode diskusi"))
+        col.addView(label("Sumber grup"))
+        sourceSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(
+                    "Grup Markas — tanpa API key (Rumi, Boone, Muse)",
+                    "Grup API sendiri — opsional, pakai API key"
+                )
+            )
+            background = rounded(surface, 28f, separator)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        col.addView(sourceSpinner)
+        col.addView(label("PIN Markas (sekali, tidak disimpan)"))
+        pinInput = input(
+            if (prefs.getString("markasToken", "").isNullOrBlank())
+                "Isi PIN Markas kamu" else "Sudah terhubung — PIN hanya bila sesi habis",
+            "", password = true
+        ).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or
+                InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        col.addView(pinInput)
+        markasStatus = TextView(this).apply {
+            text = if (prefs.getString("markasToken", "").isNullOrBlank())
+                "Belum terhubung ke Markas. Isi PIN lalu Kirim ke Grup."
+            else "Terhubung ke Markas ✓ Balasan Rumi, Boone, Muse tampil di sini."
+            textSize = 13f; setTextColor(textDim); setPadding(dp(4), dp(6), dp(4), 0)
+        }
+        col.addView(markasStatus)
+        col.addView(secondaryButton("Muat Balasan Room Markas") { loadMarkasRecent() })
+
+        col.addView(label("Mode diskusi (Grup API sendiri)"))
         modeSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -659,6 +696,7 @@ private fun buildGroupPage(): ScrollView {
             setOnClickListener {
                 stopRequested = true
                 runningApi?.cancel()
+                runningMarkas?.cancel()
                 setStatus("Menghentikan…")
             }
         }
@@ -694,7 +732,7 @@ private fun buildGroupPage(): ScrollView {
             }
         })
 
-        col.addView(label("Penyedia API (resmi, key milik sendiri)"))
+        col.addView(label("Penyedia API — opsional (key milik sendiri)"))
         providerSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
@@ -989,6 +1027,10 @@ private fun buildGroupPage(): ScrollView {
     private fun setStatus(text: String) = handler.post { statusText.text = text }
 
 private fun runGroup() {
+        if (sourceSpinner.selectedItemPosition == 0) {
+            runMarkasGroup()
+            return
+        }
         saveApiSettings()
         val apiKey = apiKeyInput.text.toString().trim()
         val model = modelInput.text.toString().trim()
@@ -1214,6 +1256,152 @@ private fun runGroup() {
                     stopButton.alpha = 0.4f
                 }
                 runningApi = null
+            }
+        }
+    }
+
+
+    // ================= Grup Markas (tanpa API key) =================
+    // Anggota grup hanya 3: Rumi, Boone, Muse.
+
+    private fun markasToken(): String = prefs.getString("markasToken", "") ?: ""
+
+    private fun ensureMarkasToken(markas: Markas): String {
+        val saved = markasToken()
+        if (saved.isNotBlank()) return saved
+        val pin = handlerPin()
+        if (pin.isBlank()) throw RuntimeException("Isi PIN Markas dulu, lalu Kirim ke Grup")
+        val token = markas.login(pin)
+        // Hanya token sesi yang disimpan terenkripsi; PIN tidak disimpan.
+        prefs.edit().putString("markasToken", token).apply()
+        handler.post {
+            pinInput.setText("")
+            markasStatus.text = "Terhubung ke Markas ✓ Balasan Rumi, Boone, Muse tampil di sini."
+        }
+        return token
+    }
+
+    @Volatile private var pinSnapshot: String = ""
+    private fun handlerPin(): String = pinSnapshot
+
+    private fun showMarkasMsg(msg: Markas.Msg) {
+        if (msg.memberId !in listOf("chen", "rumi", "boone", "muse")) return
+        addBubble(
+            Markas.displayName(msg.memberId), msg.body,
+            own = msg.memberId == "chen"
+        )
+    }
+
+    private fun loadMarkasRecent() {
+        pinSnapshot = pinInput.text.toString().trim()
+        val markas = Markas()
+        runningMarkas = markas
+        setStatus("Memuat balasan room Markas…")
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val token = ensureMarkasToken(markas)
+                val recent = markas.recentMessages(token)
+                recent.forEach { msg ->
+                    if (msg.id > lastMarkasId) lastMarkasId = msg.id
+                    showMarkasMsg(msg)
+                }
+                setStatus("Balasan room Markas dimuat ✓")
+            } catch (e: Exception) {
+                if (e.message?.contains("Masuk dulu") == true ||
+                    e.message?.contains("401") == true) {
+                    prefs.edit().remove("markasToken").apply()
+                    handler.post {
+                        markasStatus.text = "Sesi Markas habis. Isi PIN lagi lalu coba kembali."
+                    }
+                }
+                setStatus("Gagal memuat Markas: ${e.message}")
+            } finally {
+                runningMarkas = null
+            }
+        }
+    }
+
+    private fun runMarkasGroup() {
+        val question = promptInput.text.toString().trim()
+        if (question.isEmpty()) {
+            toast("Isi pertanyaan/topik dulu")
+            return
+        }
+        pinSnapshot = pinInput.text.toString().trim()
+        val quote = pendingQuote
+        pendingQuote = null
+        quoteBar.visibility = View.GONE
+        val effective = question + (quote?.let {
+            "\n\nKutipan yang dibalas (${it.sender}): \"${it.text.take(600)}\""
+        } ?: "")
+        stopRequested = false
+        finalResult = ""
+        runButton.isEnabled = false
+        stopButton.isEnabled = true
+        stopButton.alpha = 1f
+        addBubble("Anda", question, own = true, quote = quote)
+        listOf("Rumi", "Boone", "Muse").forEach { setAgentStatus(it, "Menunggu balasan") }
+        planText.text = "Grup Markas (tanpa API key): topik dikirim ke room Markas, " +
+            "Rumi, Boone, dan Muse membalas di sana, balasannya tampil di sini. " +
+            "Tekan Stop untuk berhenti menunggu."
+        val markas = Markas()
+        runningMarkas = markas
+        Executors.newSingleThreadExecutor().execute {
+            val replies = StringBuilder()
+            try {
+                setStatus("Menghubungi Markas…")
+                val token = ensureMarkasToken(markas)
+                val sentId = markas.sendTopic(token, effective)
+                lastMarkasId = maxOf(lastMarkasId, sentId)
+                handler.post { userMetaView?.text = "✓✓ Terkirim ke Markas • ${nowTime()}" }
+                setStatus("Terkirim ke Markas ✓ Menunggu balasan Rumi, Boone, Muse…")
+                val deadline = System.currentTimeMillis() + 10 * 60 * 1000
+                while (!stopRequested && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(5000)
+                    if (stopRequested) break
+                    val fresh = try {
+                        markas.poll(token, lastMarkasId)
+                    } catch (e: Exception) {
+                        if (stopRequested) break
+                        continue
+                    }
+                    for (msg in fresh) {
+                        if (msg.id > lastMarkasId) lastMarkasId = msg.id
+                        if (msg.memberId == "chen") continue
+                        if (msg.memberId !in listOf("rumi", "boone", "muse")) continue
+                        showMarkasMsg(msg)
+                        setAgentStatus(Markas.displayName(msg.memberId), "✓ Membalas")
+                        replies.append("\n\n[${Markas.displayName(msg.memberId)}]\n")
+                            .append(msg.body)
+                        finalResult = replies.toString().trim()
+                    }
+                    if (replies.isNotEmpty()) {
+                        setStatus("Balasan masuk ✓ Masih menunggu yang lain… Stop bila cukup.")
+                    }
+                }
+                if (replies.isNotEmpty()) {
+                    db.addHistory("Grup Markas", question, replies.toString().trim())
+                    setStatus("Selesai ✓✓ Balasan Markas siap disalin ke tab Muse.")
+                } else if (stopRequested) {
+                    setStatus("Berhenti menunggu. Balasan tetap bisa dimuat lewat tombol Muat Balasan.")
+                } else {
+                    setStatus("Belum ada balasan 10 menit. Coba Muat Balasan Room Markas nanti.")
+                }
+            } catch (e: Exception) {
+                if (e.message?.contains("Masuk dulu") == true) {
+                    prefs.edit().remove("markasToken").apply()
+                    handler.post {
+                        markasStatus.text = "Sesi Markas habis. Isi PIN lagi lalu Kirim ke Grup."
+                    }
+                }
+                setStatus(if (stopRequested) "Dibatalkan." else "Gagal: ${e.message}")
+            } finally {
+                handler.post {
+                    runButton.isEnabled = true
+                    stopButton.isEnabled = false
+                    stopButton.alpha = 0.4f
+                }
+                runningMarkas = null
             }
         }
     }
