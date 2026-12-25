@@ -45,11 +45,21 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
 
 ## Build
 
-GitHub Actions `.github/workflows/build-apk.yml` membangun APK debug dan
-mengunggahnya sebagai artifact **`musehub-debug-apk`** pada setiap push ke
-`main` atau lewat *Run workflow* manual.
+GitHub Actions `.github/workflows/build-apk.yml` membangun APK release
+**bertanda tangan tetap** dan mengunggahnya sebagai artifact **`musehub-apk`**
+pada setiap push ke `main` atau lewat *Run workflow* manual.
 
-Lokal: JDK 17 + Gradle 8.7 + Android SDK 34, lalu `gradle assembleDebug`.
+Sejak v1.7 semua build memakai keystore yang sama, disimpan sebagai GitHub
+Actions Secrets (`MUSEHUB_KEYSTORE_B64`, `MUSEHUB_KEYSTORE_PASSWORD`,
+`MUSEHUB_KEY_ALIAS`, `MUSEHUB_KEY_PASSWORD`) — keystore dan kata sandi tidak
+masuk repo. Dulu tiap build CI memakai kunci debug acak sehingga update
+bentrok ("paket ini bentrok dengan paket yang sudah ada"). Karena tanda
+tangannya berubah satu kali ini, versi lama di HP perlu di-uninstall sekali
+sebelum memasang v1.7; update berikutnya bisa langsung menimpa.
+
+Lokal: JDK 17 + Gradle 8.7 + Android SDK 34, set env `MUSEHUB_KEYSTORE_PATH`,
+`MUSEHUB_KEYSTORE_PASSWORD`, `MUSEHUB_KEY_ALIAS`, `MUSEHUB_KEY_PASSWORD`,
+lalu `gradle assembleRelease`.
 
 ## Duplikat fitur grup repo multi-agent — versi aman
 
