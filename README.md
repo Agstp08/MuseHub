@@ -54,8 +54,12 @@ Actions Secrets (`MUSEHUB_KEYSTORE_B64`, `MUSEHUB_KEYSTORE_PASSWORD`,
 `MUSEHUB_KEY_ALIAS`, `MUSEHUB_KEY_PASSWORD`) — keystore dan kata sandi tidak
 masuk repo. Dulu tiap build CI memakai kunci debug acak sehingga update
 bentrok ("paket ini bentrok dengan paket yang sudah ada"). Karena tanda
-tangannya berubah satu kali ini, versi lama di HP perlu di-uninstall sekali
-sebelum memasang v1.7; update berikutnya bisa langsung menimpa.
+tangannya berubah, v1.7 memakai paket baru `id.lelampah.musehub2` (label
+"MuseHub 1.7") yang terpasang **berdampingan** dengan versi lama — tidak perlu
+uninstall, data dan login aplikasi lama tetap utuh. Di aplikasi baru, login
+tab Muse dan isi PIN Markas sekali; sesudah itu token sesi Markas tersimpan
+terenkripsi dan masuk otomatis. Update berikutnya memakai paket dan
+keystore yang sama sehingga bisa langsung menimpa.
 
 Lokal: JDK 17 + Gradle 8.7 + Android SDK 34, set env `MUSEHUB_KEYSTORE_PATH`,
 `MUSEHUB_KEYSTORE_PASSWORD`, `MUSEHUB_KEY_ALIAS`, `MUSEHUB_KEY_PASSWORD`,
