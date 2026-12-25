@@ -67,6 +67,26 @@ class Db(context: Context) : SQLiteOpenHelper(context, "musehub.db", null, 1) {
         )
     }
 
+    fun deletePersona(name: String) {
+        writableDatabase.delete("personas", "name=?", arrayOf(name))
+    }
+
+    fun renamePersona(oldName: String, newName: String, prompt: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("personas", "name=?", arrayOf(oldName))
+            db.insertWithOnConflict(
+                "personas", null,
+                ContentValues().apply { put("name", newName); put("prompt", prompt) },
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun addHistory(mode: String, prompt: String, result: String) {
         writableDatabase.insert("history", null, ContentValues().apply {
             put("created_at", System.currentTimeMillis()); put("mode", mode)
