@@ -109,6 +109,9 @@ class MainActivity : Activity() {
     private var lastAgentMsg: ChatMsg? = null
     private var userMetaView: TextView? = null
     private val agentChecks = mutableMapOf<String, CheckBox>()
+    private lateinit var agentPanelBox: LinearLayout
+    private lateinit var agentCheckBox: LinearLayout
+    private lateinit var personaBox: LinearLayout
     private lateinit var groupNameText: TextView
     @Volatile private var turnCounter = 0
     @Volatile private var turnLimit = 0
@@ -520,33 +523,8 @@ private fun buildGroupPage(): ScrollView {
                 "Tanpa cookie, tanpa proxy, tanpa akun tambahan."
             textSize = 13f; setTextColor(textDim); setPadding(0, dp(4), 0, dp(10))
         })
-        val roles = linkedMapOf(
-            "Rumi" to "Riset & hook", "Boone" to "Naskah & visual", "Muse" to "Commander & QC"
-        )
-        roles.forEach { (name, role) ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(5), 0, dp(5))
-            }
-            row.addView(TextView(this).apply {
-                text = "●"; textSize = 13f; setTextColor(Color.parseColor("#34C759"))
-            })
-            row.addView(TextView(this).apply {
-                text = "  $name"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(agentColor(name))
-                layoutParams = LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            row.addView(TextView(this).apply {
-                text = role; textSize = 13f; setTextColor(textDim)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            val st = TextView(this).apply {
-                text = "Siap"; textSize = 13f; setTextColor(textDim)
-            }
-            agentStatusViews[name] = st
-            row.addView(st)
-            panel.addView(row)
-        }
+        agentPanelBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(agentPanelBox)
         planText = TextView(this).apply {
             text = "Rencana commander: 1) Rumi riset → 2) Boone produksi → " +
                 "3) Muse review final. Batas 1–3 putaran, Stop kapan saja."
@@ -563,18 +541,23 @@ private fun buildGroupPage(): ScrollView {
             typeface = Typeface.DEFAULT_BOLD; setTextColor(textDim)
             setPadding(0, dp(14), 0, dp(2))
         })
-        val checkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        roles.keys.forEach { name ->
-            val cb = CheckBox(this).apply {
-                text = name; isChecked = true; textSize = 15f; setTextColor(textMain)
-                layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-            }
-            agentChecks[name] = cb
-            checkRow.addView(cb)
-        }
-        panel.addView(checkRow)
+        agentCheckBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel.addView(agentCheckBox)
+        val memberRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        memberRow.addView(actionButton("+ Tambah Anggota") { memberDialog(null) }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { rightMargin = dp(6) }
+        })
+        memberRow.addView(secondaryButton("Kelola Anggota") { manageMembersDialog() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(6) }
+        })
+        panel.addView(memberRow)
+        panel.addView(TextView(this).apply {
+            text = "Default 3 anggota: Rumi, Boone, Muse. Anggota tambahan adalah " +
+                "persona lokal untuk Grup API sendiri; room Markas tetap Rumi, Boone, Muse."
+            textSize = 12f; setTextColor(textDim); setPadding(0, dp(6), 0, 0)
+        })
         groupNameText = TextView(this).apply {
-            text = "Grup: Grup Utama (Rumi, Boone, Muse)"
+            text = "Grup: Grup Utama"
             textSize = 13f; setTextColor(textDim)
         }
         panel.addView(groupNameText)
@@ -756,10 +739,10 @@ private fun buildGroupPage(): ScrollView {
             saveApiSettings(); toast("Pengaturan tersimpan terenkripsi")
         })
 
-        col.addView(label("Persona agen (ketuk untuk edit system prompt)"))
-        db.personas().keys.forEach { name ->
-            col.addView(secondaryButton("Edit prompt $name") { personaDialog(name) })
-        }
+        col.addView(label("Persona anggota (ketuk untuk edit system prompt)"))
+        personaBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(personaBox)
+        refreshGroupMembers()
 
         return ScrollView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -774,7 +757,128 @@ private fun buildGroupPage(): ScrollView {
     private fun groupPrefs() = getSharedPreferences("musehub_groups", Context.MODE_PRIVATE)
 
     private fun selectedAgents(): List<String> =
-        listOf("Rumi", "Boone", "Muse").filter { agentChecks[it]?.isChecked == true }
+        db.personas().keys.filter { agentChecks[it]?.isChecked == true }
+
+    /** Bangun ulang panel, centang, dan tombol persona dari daftar anggota lokal. */
+    private fun refreshGroupMembers() {
+        if (!::agentPanelBox.isInitialized) return
+        val personas = db.personas()
+        val wasChecked = agentChecks.filterValues { it.isChecked }.keys.toSet()
+        agentPanelBox.removeAllViews()
+        agentCheckBox.removeAllViews()
+        agentChecks.clear()
+        agentStatusViews.clear()
+        val roles = mapOf(
+            "Rumi" to "Riset & hook", "Boone" to "Naskah & visual",
+            "Muse" to "Commander & QC"
+        )
+        personas.keys.forEach { name ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            row.addView(TextView(this).apply {
+                text = "●"; textSize = 13f; setTextColor(Color.parseColor("#34C759"))
+            })
+            row.addView(TextView(this).apply {
+                text = "  $name"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(agentColor(name))
+                layoutParams = LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            row.addView(TextView(this).apply {
+                text = roles[name] ?: "Anggota persona"; textSize = 13f; setTextColor(textDim)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val st = TextView(this).apply {
+                text = "Siap"; textSize = 13f; setTextColor(textDim)
+            }
+            agentStatusViews[name] = st
+            row.addView(st)
+            agentPanelBox.addView(row)
+
+            val cb = CheckBox(this).apply {
+                text = name; textSize = 15f; setTextColor(textMain)
+                isChecked = wasChecked.isEmpty() || name in wasChecked
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+                )
+            }
+            agentChecks[name] = cb
+            agentCheckBox.addView(cb)
+        }
+        if (::personaBox.isInitialized) {
+            personaBox.removeAllViews()
+            personas.keys.forEach { name ->
+                personaBox.addView(secondaryButton("Edit prompt $name") { personaDialog(name) })
+            }
+        }
+        if (::groupNameText.isInitialized) {
+            groupNameText.text = "Grup: ${personas.keys.joinToString(", ")}"
+        }
+    }
+
+    /** Tambah anggota baru (existing=null) atau ubah nama + prompt anggota. */
+    private fun memberDialog(existing: String?) {
+        val nameField = input("Nama anggota, mis. Sari", existing ?: "")
+        val promptField = input(
+            "Peran / system prompt anggota",
+            if (existing != null) db.personas()[existing] ?: ""
+            else "Kamu anggota grup. Bantu diskusi sesuai peranmu. Bahasa Indonesia."
+        ).apply { minLines = 4; gravity = Gravity.TOP }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(nameField)
+            addView(promptField)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "Tambah anggota grup" else "Ubah anggota $existing")
+            .setView(box)
+            .setPositiveButton("Simpan") { _, _ ->
+                val name = nameField.text.toString().trim()
+                val prompt = promptField.text.toString().trim()
+                if (name.isEmpty() || prompt.isEmpty()) {
+                    toast("Nama dan peran anggota wajib diisi"); return@setPositiveButton
+                }
+                if (name != existing && db.personas().containsKey(name)) {
+                    toast("Anggota $name sudah ada"); return@setPositiveButton
+                }
+                if (existing == null) db.savePersona(name, prompt)
+                else db.renamePersona(existing, name, prompt)
+                refreshGroupMembers()
+                toast("Anggota $name tersimpan")
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun manageMembersDialog() {
+        val names = db.personas().keys.toList()
+        if (names.isEmpty()) { toast("Belum ada anggota"); return }
+        AlertDialog.Builder(this).setTitle("Kelola anggota grup")
+            .setItems(names.toTypedArray()) { _, which ->
+                val name = names[which]
+                AlertDialog.Builder(this).setTitle(name)
+                    .setItems(arrayOf("Ubah nama & peran", "Hapus anggota")) { _, action ->
+                        if (action == 0) memberDialog(name) else {
+                            if (db.personas().size <= 1) {
+                                toast("Grup wajib punya minimal 1 anggota")
+                            } else {
+                                AlertDialog.Builder(this)
+                                    .setTitle("Hapus anggota $name?")
+                                    .setMessage("Persona $name dihapus dari HP ini.")
+                                    .setPositiveButton("Hapus") { _, _ ->
+                                        db.deletePersona(name)
+                                        refreshGroupMembers()
+                                        toast("Anggota $name dihapus")
+                                    }
+                                    .setNegativeButton("Batal", null).show()
+                            }
+                        }
+                    }.show()
+            }
+            .setNegativeButton("Tutup", null).show()
+    }
 
     private fun saveGroupDialog() {
         if (selectedAgents().isEmpty()) { toast("Pilih minimal 1 agen aktif"); return }
@@ -827,7 +931,9 @@ private fun buildGroupPage(): ScrollView {
         "Rumi" -> Color.parseColor("#248A3D")
         "Boone" -> Color.parseColor("#C93400")
         "Muse" -> Color.parseColor("#8944AB")
-        else -> accent
+        else -> listOf("#007AFF", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#5AC8FA")[
+            kotlin.math.abs(name.hashCode()) % 6
+        ].let { Color.parseColor(it) }
     }
 
     private fun nowTime(): String =
@@ -1532,6 +1638,7 @@ private fun runGroup() {
             webViews.clear()
             currentAccountId = -1
             refreshAccountBar()
+            refreshGroupMembers()
             db.accounts().firstOrNull()?.let { switchAccount(it) }
             refreshHistory()
             toast("Impor selesai")
