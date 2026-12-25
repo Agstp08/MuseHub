@@ -6,8 +6,13 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    login langsung di https://muse.ai/ lewat WebView resmi dengan profil
    terisolasi AndroidX `MULTI_PROFILE`. Back/Forward/Reload, upload file
    (video/gambar/dokumen), download ke folder Download HP.
-2. **Tab Grup** — default **Grup Markas tanpa API key**: topik dikirim ke room
-   Markas Lelampah, anggota grup hanya 3 (Rumi, Boone, Muse) membalas di sana
+2. **Tab Grup ala WA** — daftar grup, buat grup nama + foto (emoji/galeri),
+   tambah/keluarkan anggota, Anda admin, pesan gelembung, balas kutip,
+   reaksi, centang terkirim/dibaca, lampiran gambar dan pesan suara
+   terkirim ke Markas (maks ±400KB), dokumen dicatat namanya karena server
+   Markas hanya menerima gambar/suara. Default **Grup Markas tanpa API key**: topik dikirim ke room
+   Markas Lelampah, Rumi, Boone, Muse saling balas otomatis berurutan
+   (Rumi → Boone → Muse review final) di sana
    dan balasannya tampil di aplikasi. PIN Markas diisi sekali oleh pengguna,
    tidak disimpan; hanya token sesi yang disimpan terenkripsi. API resmi
    pilihan pengguna (OpenAI-compatible atau Gemini REST) tetap tersedia
