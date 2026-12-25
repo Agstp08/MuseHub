@@ -63,14 +63,15 @@ import java.util.concurrent.Executors
  */
 class MainActivity : Activity() {
 
-    // Tampilan terang ala Apple iMessage: latar grouped, putih, biru iMessage.
-    private val bg = Color.parseColor("#F2F2F7")
-    private val surface = Color.WHITE
-    private val accent = Color.parseColor("#007AFF")
-    private val bubbleOther = Color.parseColor("#E9E9EB")
-    private val textMain = Color.parseColor("#000000")
-    private val textDim = Color.parseColor("#8E8E93")
-    private val separator = Color.parseColor("#D1D1D6")
+    // Latar hitam ala WA dark: hitam kehijauan, teks terang, aksen hijau WA.
+    private val bg = Color.parseColor("#0B141A")
+    private val surface = Color.parseColor("#1F2C34")
+    private val accent = Color.parseColor("#00A884")
+    private val bubbleOwn = Color.parseColor("#005C4B")
+    private val bubbleOther = Color.parseColor("#1F2C34")
+    private val textMain = Color.parseColor("#E9EDEF")
+    private val textDim = Color.parseColor("#8696A0")
+    private val separator = Color.parseColor("#2A3942")
 
     private fun rounded(color: Int, radius: Float = 36f, stroke: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -174,7 +175,7 @@ class MainActivity : Activity() {
         }
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setBackgroundColor(Color.parseColor("#111B21"))
             setPadding(dp(20), dp(14), dp(20), dp(10))
             addView(TextView(this@MainActivity).apply {
                 text = "MuseHub"; textSize = 30f; typeface = Typeface.DEFAULT_BOLD
@@ -202,7 +203,7 @@ class MainActivity : Activity() {
 
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setBackgroundColor(Color.parseColor("#111B21"))
             setPadding(dp(8), dp(4), dp(8), dp(8))
         }
         fun navButton(label: String, page: View): Button = Button(this).apply {
@@ -284,7 +285,7 @@ class MainActivity : Activity() {
         }
         accountBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(8), dp(10), dp(8)) }
         page.addView(HorizontalScrollView(this).apply {
-            setBackgroundColor(Color.argb(242,255,255,255))
+            setBackgroundColor(Color.parseColor("#111B21"))
             addView(accountBar)
         })
 
@@ -304,7 +305,7 @@ class MainActivity : Activity() {
 
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.argb(242, 255, 255, 255))
+            setBackgroundColor(Color.parseColor("#111B21"))
             setPadding(dp(8), dp(2), dp(8), dp(6))
         }
         fun tool(label: String, fn: (WebView) -> Unit) = Button(this).apply {
@@ -874,7 +875,7 @@ private fun buildGroupPage(): ScrollView {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = rounded(
-                    if (g.name == activeGroupName) Color.parseColor("#E8F3FF") else surface,
+                    if (g.name == activeGroupName) Color.parseColor("#0A3328") else surface,
                     36f, separator
                 )
                 setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -894,7 +895,7 @@ private fun buildGroupPage(): ScrollView {
             } else {
                 row.addView(TextView(this).apply {
                     text = g.photo.ifBlank { "👥" }; textSize = 24f; gravity = Gravity.CENTER
-                    background = rounded(Color.parseColor("#DCF8C6"), 999f)
+                    background = rounded(Color.parseColor("#005C4B"), 999f)
                     layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
                 })
             }
@@ -1348,9 +1349,9 @@ private fun buildGroupPage(): ScrollView {
     }
 
     private fun agentColor(name: String): Int = when (name) {
-        "Rumi" -> Color.parseColor("#248A3D")
-        "Boone" -> Color.parseColor("#C93400")
-        "Muse" -> Color.parseColor("#8944AB")
+        "Rumi" -> Color.parseColor("#53BDEB")
+        "Boone" -> Color.parseColor("#FFB86B")
+        "Muse" -> Color.parseColor("#D8A7FF")
         else -> listOf("#007AFF", "#34C759", "#FF9500", "#AF52DE", "#FF2D55", "#5AC8FA")[
             kotlin.math.abs(name.hashCode()) % 6
         ].let { Color.parseColor(it) }
@@ -1425,7 +1426,7 @@ private fun buildGroupPage(): ScrollView {
         handler.post {
             val bubble = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(if (own) accent else bubbleOther, 48f)
+                background = rounded(if (own) bubbleOwn else bubbleOther, 48f)
                 setPadding(dp(16), dp(11), dp(16), dp(11))
             }
             if (!own) bubble.addView(TextView(this).apply {
