@@ -6,8 +6,12 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    login langsung di https://muse.ai/ lewat WebView resmi dengan profil
    terisolasi AndroidX `MULTI_PROFILE`. Back/Forward/Reload, upload file
    (video/gambar/dokumen), download ke folder Download HP.
-2. **Tab Grup Otomatis** — Rumi, Boone, dan Muse saling balas otomatis lewat
-   API resmi pilihan pengguna (OpenAI-compatible atau Gemini REST), dengan
+2. **Tab Grup** — default **Grup Markas tanpa API key**: topik dikirim ke room
+   Markas Lelampah, anggota grup hanya 3 (Rumi, Boone, Muse) membalas di sana
+   dan balasannya tampil di aplikasi. PIN Markas diisi sekali oleh pengguna,
+   tidak disimpan; hanya token sesi yang disimpan terenkripsi. API resmi
+   pilihan pengguna (OpenAI-compatible atau Gemini REST) tetap tersedia
+   sebagai pilihan opsional, dengan
    tampilan chat terang ala Apple iMessage: gelembung biru/abu, reaksi emoji
    (ketuk gelembung), balas kutip, indikator "sedang mengetik", dan centang
    terkirim/dibaca. Pola grup aman dari repo multi-agent sebelumnya — review
@@ -25,8 +29,10 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
 - Tanpa reverse-engineering protokol Meta, tanpa proxy/rotasi IP,
   tanpa modul closed-source, tanpa mengambil/mengirim cookie ke luar.
 - `android:allowBackup="false"`, minSdk 24, compileSdk 34, JDK 17.
-- API key diisi sendiri oleh pengguna dan disimpan terenkripsi di perangkat
-  (EncryptedSharedPreferences). Tidak ada key yang di-hardcode.
+- API key opsional, diisi sendiri oleh pengguna dan disimpan terenkripsi di
+  perangkat (EncryptedSharedPreferences). Tidak ada key yang di-hardcode.
+- PIN Markas tidak di-hardcode dan tidak disimpan; hanya token sesi Markas
+  yang disimpan terenkripsi di perangkat.
 - Bila WebView HP belum mendukung `MULTI_PROFILE`, aplikasi menampilkan
   peringatan bahwa sesi antar akun bisa tercampur.
 
