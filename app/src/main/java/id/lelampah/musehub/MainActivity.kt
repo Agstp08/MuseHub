@@ -1898,7 +1898,7 @@ private fun runGroup() {
                 setStatus("Terkirim ke Markas ✓ Menunggu balasan Rumi, Boone, Muse…")
                 val deadline = System.currentTimeMillis() + 10 * 60 * 1000
                 while (!stopRequested && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(5000)
+                    Thread.sleep(15000)
                     if (stopRequested) break
                     val fresh = try {
                         markas.poll(token, lastMarkasId)
