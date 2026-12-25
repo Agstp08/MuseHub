@@ -73,10 +73,24 @@ class Markas(private val baseUrl: String = "https://markas.lelampah.my.id") {
     }
 
     /** Kirim topik ke room, menyebut semua agen. Mengembalikan id pesan. */
-    fun sendTopic(token: String, topic: String): Long {
-        val text = "@rumi @boone @muse [dari MuseHub] $topic\n" +
-            "Balas di room ini ya, hasil akhirnya ringkas dan jelas."
-        val json = post("/api/message", JSONObject().put("body", text.take(2000)), token)
+    fun sendTopic(
+        token: String, topic: String,
+        attachmentKind: String? = null, attachmentMime: String? = null,
+        attachmentName: String? = null, attachmentBase64: String? = null
+    ): Long {
+        val text = "@rumi @boone @muse [Grup MuseHub] $topic\n" +
+            "Saling balas otomatis berurutan di room ini: Rumi mulai, lalu sebut " +
+            "@boone; Boone lanjutkan membaca balasan Rumi, lalu sebut @muse; " +
+            "Muse review dan ringkas hasil final. Tanpa menunggu perintah lagi."
+        val payload = JSONObject().put("body", text.take(2000))
+        if (attachmentKind != null && !attachmentBase64.isNullOrBlank()) {
+            payload.put("attachment", JSONObject()
+                .put("kind", attachmentKind)
+                .put("mime", attachmentMime ?: "")
+                .put("name", attachmentName ?: attachmentKind)
+                .put("data", attachmentBase64))
+        }
+        val json = post("/api/message", payload, token)
         return json.optLong("id")
     }
 
