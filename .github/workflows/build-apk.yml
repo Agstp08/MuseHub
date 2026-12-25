@@ -26,12 +26,36 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      # Keystore tetap dari GitHub Actions Secrets, ditulis ke file sementara
+      # di luar repo agar tanda tangan APK sama di semua build dan update bisa
+      # dipasang menimpa versi lama. Tanpa secret ini build gagal sengaja,
+      # supaya tidak lahir APK bertanda tangan acak lagi.
+      - name: Siapkan keystore penandatanganan tetap
+        env:
+          KEYSTORE_B64: ${{ secrets.MUSEHUB_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Secret MUSEHUB_KEYSTORE_B64 belum ada. Build dihentikan agar tanda tangan tidak acak."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musehub-release.jks"
+          chmod 600 "$RUNNER_TEMP/musehub-release.jks"
+
+      - name: Build release APK (tanda tangan tetap)
+        env:
+          MUSEHUB_KEYSTORE_PATH: ${{ runner.temp }}/musehub-release.jks
+          MUSEHUB_KEYSTORE_PASSWORD: ${{ secrets.MUSEHUB_KEYSTORE_PASSWORD }}
+          MUSEHUB_KEY_ALIAS: ${{ secrets.MUSEHUB_KEY_ALIAS }}
+          MUSEHUB_KEY_PASSWORD: ${{ secrets.MUSEHUB_KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Hapus keystore sementara
+        if: always()
+        run: rm -f "$RUNNER_TEMP/musehub-release.jks"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: musehub-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: musehub-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
