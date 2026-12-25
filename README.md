@@ -17,7 +17,7 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    tidak disimpan; hanya token sesi yang disimpan terenkripsi. API resmi
    pilihan pengguna (OpenAI-compatible atau Gemini REST) tetap tersedia
    sebagai pilihan opsional, dengan
-   tampilan chat terang ala Apple iMessage: gelembung biru/abu, reaksi emoji
+   tampilan chat latar hitam ala WA dark, teks terang: gelembung biru/abu, reaksi emoji
    (ketuk gelembung), balas kutip, indikator "sedang mengetik", dan centang
    terkirim/dibaca. Pola grup aman dari repo multi-agent sebelumnya — review
    berurutan, relay berbatas giliran, commander membagi tugas dengan pemilik
@@ -29,7 +29,7 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    batas giliran terhitung per run; batas 1–3 putaran; tombol Stop; salin hasil final lalu pindah
    ke tab akun Muse.
 3. **Riwayat & Backup Lokal** — SQLite lokal untuk akun, system prompt, dan
-   riwayat. Ekspor/impor JSON tanpa cookie dan tanpa API key. Tampilan terang ala Apple iMessage.
+   riwayat. Ekspor/impor JSON tanpa cookie dan tanpa API key. Latar hitam ala WA dark, teks terang nyaman.
 
 ## Keamanan
 
