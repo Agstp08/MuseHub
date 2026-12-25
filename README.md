@@ -18,7 +18,9 @@ Aplikasi Android native (Kotlin + Gradle) untuk satu HP:
    berurutan, relay berbatas giliran, commander membagi tugas dengan pemilik
    dan urutan jelas, panel status agen — tanpa cookie, tanpa proxy, dan
    tanpa akun tambahan. Mode Estafet relay, Review berurutan, Broadcast, dan
-   Commander; pilih agen aktif per grup, simpan/muat preset grup lokal,
+   Commander; anggota grup bisa ditambah, diubah nama/perannya, dan dihapus
+   (default 3: Rumi, Boone, Muse; anggota tambahan persona lokal Grup API,
+   room Markas tetap 3 agen itu); pilih agen aktif per grup, simpan/muat preset grup lokal,
    batas giliran terhitung per run; batas 1–3 putaran; tombol Stop; salin hasil final lalu pindah
    ke tab akun Muse.
 3. **Riwayat & Backup Lokal** — SQLite lokal untuk akun, system prompt, dan
