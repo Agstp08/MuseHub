@@ -17,9 +17,9 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        # Paket baru berdampingan dengan versi lama (id.lelampah.musehub) agar
-        # data/login lama tidak hilang dan tidak perlu uninstall. ID ini tetap
-        # untuk semua update berikutnya.
+        // Paket baru berdampingan dengan versi lama (id.lelampah.musehub) agar
+        // data/login lama tidak hilang dan tidak perlu uninstall. ID ini tetap
+        // untuk semua update berikutnya.
         applicationId = "id.lelampah.musehub2"
         minSdk = 24
         targetSdk = 34
